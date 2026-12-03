@@ -37,6 +37,7 @@ const ORIGEN_OPTS: { value: VentaOrigen; label: string; icon: typeof ORIGEN_ICON
   { value: 'reserva_restaurante', label: 'Reserva restaurante', icon: ForkKnife },
   { value: 'mesa', label: 'Mesa', icon: ORIGEN_ICON.mesa },
   { value: 'habitacion', label: 'Consumo habitación', icon: Door },
+  { value: 'reserva_hotel', label: 'Reserva hotel', icon: ORIGEN_ICON.reserva_hotel },
 ];
 
 const METODOS = ['efectivo', 'tarjeta', 'transferencia', 'otros'] as const;
