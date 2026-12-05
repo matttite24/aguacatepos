@@ -62,7 +62,7 @@ export function RegistrarVentaPanel({ onCancel, onSuccess }: RegistrarVentaPanel
   // Prefijo único para asociar cada etiqueta con su campo (dos paneles a la vez no chocan).
   const uid = useId();
   const { clientes } = useRxClientes();
-  const { currentMesero } = useAuth();
+  const { currentMesero, adminUser } = useAuth();
   const { bancos, redesTarjeta } = useMetodosPagoConfig();
 
   const [origen, setOrigen] = useState<VentaOrigen>('mesa');
@@ -124,7 +124,7 @@ export function RegistrarVentaPanel({ onCancel, onSuccess }: RegistrarVentaPanel
         cliente_nombre: nombre.trim() || cliente?.nombre || undefined,
         referencia,
         organization_id: orgId,
-        usuario_id: currentMesero?.id,
+        usuario_id: currentMesero?.id || adminUser?.id,
       }, montoNum);
 
       // Directa: se cobra de una vez al registrar, el ajuste inicial queda
@@ -148,7 +148,7 @@ export function RegistrarVentaPanel({ onCancel, onSuccess }: RegistrarVentaPanel
             : metodo === 'tarjeta' ? (numeroComprobanteTarjeta.trim() || undefined) : undefined,
           tarjeta_red: metodo === 'tarjeta' ? (redTarjeta || undefined) : undefined,
           comprobante_url,
-          usuario_id: currentMesero?.id,
+          usuario_id: currentMesero?.id || adminUser?.id,
         });
       }
 

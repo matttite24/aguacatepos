@@ -61,7 +61,7 @@ interface SidebarReservaDetailProps {
 
 export function SidebarReservaDetail({ reservaId, onClose: onCloseSidebar }: SidebarReservaDetailProps) {
  const { setReservaProductosComandaId, setReservaView, openConfirm } = useUI();
- const { currentMesero } = useAuth();
+ const { currentMesero, adminUser } = useAuth();
  const { clientes } = useRxClientes();
  const [previewOpened, setPreviewOpened] = useState(false);
  const [previewTitle, setPreviewTitle] = useState('');
@@ -375,7 +375,7 @@ export function SidebarReservaDetail({ reservaId, onClose: onCloseSidebar }: Sid
  referencia: `Reserva · ${reserva.nombre} · ${reserva.fecha} ${reserva.hora}`,
  comanda_id: reserva.comanda_id,
  organization_id: orgId,
- usuario_id: currentMesero?.id,
+ usuario_id: currentMesero?.id || adminUser?.id,
  }, total);
  ventaId = nueva.id;
  }
@@ -397,7 +397,7 @@ export function SidebarReservaDetail({ reservaId, onClose: onCloseSidebar }: Sid
  transferencia_referencia: data.numeroComprobante,
  tarjeta_red: data.redTarjeta,
  comprobante_url,
- usuario_id: currentMesero?.id,
+ usuario_id: currentMesero?.id || adminUser?.id,
  });
 
  await updateRxReserva(reserva.id, { abono: totalAbonado + data.monto });
