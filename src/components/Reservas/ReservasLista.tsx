@@ -131,7 +131,7 @@ export function ReservasLista({ reservas, zonas, mesas, totalPorReserva, activaI
         return (
           <section key={fecha} ref={(el) => { secciones.current[fecha] = el; }}>
             <div className={cn('sticky top-0 z-10 flex items-center justify-between gap-3 px-4 py-2.5 border-b border-border',
-              esHoy ? 'bg-primary/15' : esManana ? 'bg-primary/[0.07]' : 'bg-muted')}>
+              esHoy ? 'bg-[color-mix(in_oklab,var(--primary)_15%,var(--card))]' : esManana ? 'bg-[color-mix(in_oklab,var(--primary)_7%,var(--card))]' : 'bg-muted')}>
               <div className="flex items-baseline gap-2 min-w-0">
                 <h3 className={cn('t-cuerpo-fuerte first-letter:uppercase truncate', esHoy ? 'text-primary' : 'text-foreground')}>{principal}</h3>
                 {detalle && <span className="t-meta text-muted-foreground first-letter:uppercase truncate">{detalle}</span>}

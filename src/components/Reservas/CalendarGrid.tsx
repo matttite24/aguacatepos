@@ -99,7 +99,7 @@ export function CalendarGrid({
             <div
               key={m.clave}
               style={{ gridRow: 1, gridColumn: `${m.inicio + 2} / span ${m.cuantos}` }}
-              className={cn('sticky top-0 z-20 px-3 flex items-center border-b border-border/70 t-etiqueta text-foreground', ALTO_FILA_MES, k > 0 && 'border-l-2 border-border', k % 2 === 0 ? 'bg-muted/60' : 'bg-muted')}
+              className={cn('sticky top-0 z-20 px-3 flex items-center border-b border-border/70 t-etiqueta text-foreground', ALTO_FILA_MES, k > 0 && 'border-l-2 border-border', k % 2 === 0 ? 'bg-[color-mix(in_oklab,var(--muted)_60%,var(--card))]' : 'bg-muted')}
             >
               <span className="truncate first-letter:uppercase">
                 {m.fecha.toLocaleDateString('es-ES', { month: m.cuantos >= 4 ? 'long' : 'short', year: 'numeric' }).replace('.', '')}
@@ -119,7 +119,7 @@ export function CalendarGrid({
                 key={date.toISOString()}
                 style={{ gridRow: 2, gridColumn: i + 2 }}
                 className={cn('sticky top-11 z-20 py-1.5 px-2 flex flex-col items-center gap-0 border-b border-border',
-                  today ? 'bg-primary/20' : 'bg-card',
+                  today ? 'bg-[color-mix(in_oklab,var(--primary)_20%,var(--card))]' : 'bg-card',
                   i > 0 && !tramosMes.some(m => m.inicio === i) && 'border-l border-border/70',
                   tramosMes.some(m => m.inicio === i) && i > 0 && 'border-l-2 border-border')}
               >
