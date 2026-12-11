@@ -71,6 +71,8 @@ export const POS = {
   SIZE_2X: ESC + '!\x30',
   // Double height only
   SIZE_TALL: ESC + '!\x10',
+  // Double width only (24 columnas, altura normal)
+  SIZE_WIDE: ESC + '!\x20',
   SIZE_NORMAL: ESC + '!\x00',
   ALIGN_CENTER: ESC + 'a\x01',
   ALIGN_LEFT: ESC + 'a\x00',
@@ -1135,5 +1137,103 @@ export function generarTicketCierreTurno(
   t += `\n\n\n${'_'.repeat(W)}\n`;
   t += p(POS.ALIGN_CENTER) + `Firma de quien cierra\n` + p(POS.ALIGN_LEFT);
   t += `\n\n\n`;
+  return t;
+}
+
+
+/** Ticket térmico mínimo de una reserva de hotel: quién, cuándo, dónde y el saldo. Sin tarifas por habitación ni historial. */
+export interface DatosTicketReservaHotel {
+  codigo?: string | null;
+  /** Canal de la reserva (Booking, Directo…), junto al código. */
+  origen?: string | null;
+  cancelada?: boolean;
+  huesped: string;
+  telefono?: string | null;
+  llegada: string;
+  salida: string;
+  noches: number;
+  cabanas: Array<{ nombre: string; adultos: number; ninos: number; precio: number }>;
+  extras?: Array<{ descripcion: string; monto: number }>;
+  plan?: string | null;
+  mascotas?: string[];
+  notas?: string[];
+  total: number;
+  /** Solo si hay cobros registrados. */
+  pagado?: number | null;
+  saldo?: number | null;
+}
+
+export function generarTicketReservaHotel(d: DatosTicketReservaHotel, forPrinter = false): string {
+  const p = (cmd: string) => forPrinter ? cmd : '';
+  const W = 48;
+  const dinero = (n: number) => `$${n.toFixed(2)}`;
+  const linea = `${'-'.repeat(W)}\n`;
+  let t = '';
+  if (forPrinter) t += POS.INIT;
+
+  const orgName = getOrgCache().nombre || 'El Jardin';
+  const titulo = d.cancelada ? 'RESERVA CANCELADA' : 'RESERVA HOTEL';
+  t += p(POS.ALIGN_CENTER) + p(POS.BOLD_ON);
+  t += p(POS.SIZE_2X) + `${forPrinter ? titulo : alignCenter(titulo, W)}\n` + p(POS.SIZE_NORMAL);
+  t += `${forPrinter ? orgName : alignCenter(orgName, W)}\n`;
+  const codigoOrigen = [d.codigo ? `#${d.codigo}` : '', d.origen ?? ''].filter(Boolean).join(' - ');
+  if (codigoOrigen) t += `${forPrinter ? codigoOrigen : alignCenter(codigoOrigen, W)}\n`;
+  t += p(POS.BOLD_OFF) + p(POS.ALIGN_LEFT);
+  t += linea;
+
+  t += p(POS.BOLD_ON) + `Nombre: ${(d.huesped || 'Sin nombre').toUpperCase()}\n` + p(POS.BOLD_OFF);
+  if (d.telefono) t += `Teléfono: ${d.telefono}\n`;
+  t += linea;
+
+  t += justifyBetween('Noches:', String(d.noches), W) + '\n';
+  t += justifyBetween('Llegada:', d.llegada, W) + '\n';
+  t += justifyBetween('Salida:', d.salida, W) + '\n';
+
+  const totalHuespedes = ` Total de Huéspedes: ${d.cabanas.reduce((a, c) => a + c.adultos + c.ninos, 0)} `;
+  const relleno = Math.max(0, W - totalHuespedes.length);
+  t += p(POS.BOLD_ON) + '-'.repeat(Math.floor(relleno / 2)) + totalHuespedes + '-'.repeat(Math.ceil(relleno / 2)) + '\n' + p(POS.BOLD_OFF);
+
+  t += p(POS.BOLD_ON) + justifyBetween('HABITACION', 'TOTAL', W) + '\n' + p(POS.BOLD_OFF);
+  t += linea;
+
+  for (const c of d.cabanas) {
+    t += p(POS.BOLD_ON) + justifyBetween(c.nombre, `$ ${c.precio.toFixed(2)}`, W, '.') + '\n' + p(POS.BOLD_OFF);
+    t += `${c.adultos} ${c.adultos === 1 ? 'adulto' : 'adultos'}${c.ninos > 0 ? `, ${c.ninos} ${c.ninos === 1 ? 'niño' : 'niños'}` : ''}\n`;
+    if (d.plan) t += `Plan: ${d.plan}\n`;
+  }
+  t += linea;
+  if (d.extras?.length) {
+    t += p(POS.BOLD_ON) + justifyBetween('EXTRAS', 'TOTAL', W) + '\n' + p(POS.BOLD_OFF);
+    t += linea;
+    for (const e of d.extras) t += justifyBetween(e.descripcion, `$ ${e.monto.toFixed(2)}`, W, '.') + '\n';
+    t += linea;
+  }
+  for (const m of d.mascotas ?? []) t += `Mascota: ${m}\n`;
+  if (d.mascotas?.length) t += linea;
+
+  const pagado = d.pagado ?? 0;
+  const importe = (n: number) => n.toFixed(2);
+  // Doble ancho: la línea mide 24 columnas.
+  const W2 = W / 2;
+  const saldo = importe(Math.max(0, d.saldo ?? d.total - pagado));
+  t += p(POS.BOLD_ON) + p(POS.SIZE_WIDE);
+  t += justifyBetween('TOTAL', importe(d.total), W2) + '\n';
+  t += justifyBetween('ANTICIPO', importe(pagado), W2) + '\n';
+  t += '-'.repeat(W2) + '\n';
+  t += justifyBetween('POR COBRAR', saldo, W2) + '\n';
+  t += p(POS.SIZE_NORMAL) + p(POS.BOLD_OFF);
+
+  if (d.notas?.length) {
+    t += linea;
+    t += p(POS.BOLD_ON) + `Notas:\n` + p(POS.BOLD_OFF);
+    for (const n of d.notas) t += `- ${n}\n`;
+  }
+
+  t += `${'*'.repeat(W)}\n`;
+  t += p(POS.ALIGN_CENTER) + p(POS.BOLD_ON);
+  t += `${forPrinter ? 'IMPORTANTE:' : alignCenter('IMPORTANTE:', W)}\n`;
+  t += `${forPrinter ? 'Confirmar Datos de facturación con el cliente' : alignCenter('Confirmar Datos de facturación con el cliente', W)}\n`;
+  t += p(POS.BOLD_OFF) + p(POS.ALIGN_LEFT);
+  t += '\n\n\n';
   return t;
 }

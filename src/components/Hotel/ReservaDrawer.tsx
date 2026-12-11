@@ -2,7 +2,7 @@ import { avisarPorCorreo, correoYaEnviado } from '../../lib/correoReserva';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import dayjs from 'dayjs';
 import {
-  ArrowLeft, ArrowsLeftRight, Baby, Bed, CalendarBlank, CaretDown, ClipboardText, ClockCounterClockwise, Copy, Gift, IdentificationCard, Wallet, Hash, Plus, Printer, PencilSimple, Prohibit, DotsThreeVertical, EnvelopeSimple, MapPin, Note, Phone, User, UserCircle, UsersThree, WarningCircle, X,
+  ArrowLeft, ArrowsLeftRight, Baby, Bed, CalendarBlank, CaretDown, ClipboardText, ClockCounterClockwise, Copy, Gift, IdentificationCard, Wallet, Hash, Plus, Printer, Receipt, PencilSimple, Prohibit, DotsThreeVertical, EnvelopeSimple, MapPin, Note, Phone, User, UserCircle, UsersThree, WarningCircle, X,
 } from '@phosphor-icons/react';
 import { cn } from '@/lib/utils';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -41,6 +41,10 @@ import { documentoCliente } from '../../lib/documentoCliente';
 import { getOrgCache } from '../../lib/orgCache';
 import { SeccionMascota } from './detalle/SeccionMascota';
 import { imprimirReservaA4 } from '../../lib/imprimirReservaA4';
+import { TicketPreviewModal } from '../Common/TicketPreviewModal';
+import { imprimirConAviso } from '../../lib/imprimir';
+import { queueRawReceiptPrint } from '../../lib/printServerClient';
+import { generarTicketReservaHotel } from '../../services/printTemplateEngine';
 import type { RxCliente } from '../../db/rxdb';
 import { EditorCliente } from './detalle/EditorCliente';
 import { EditorCabana } from './detalle/EditorCabana';
@@ -399,6 +403,43 @@ export function ReservaDrawer({ open, reserva, divergencia, reservas = [], onAbr
     });
   };
 
+  const diaSemana = (f: string) => { const x = dayjs(f).format('dddd DD/MM/YYYY'); return x.charAt(0).toUpperCase() + x.slice(1); };
+  const [ticketPrevia, setTicketPrevia] = useState<string | null>(null);
+  /** Ticket POS mínimo (80 mm): huésped, fechas, habitaciones y saldo. */
+  const imprimirTicket = () => {
+    if (!r) return;
+    const filas = enGrupo ? vigentesDelGrupo : [r];
+    const total = filas.reduce((a, f) => a + totalConExtras(f), 0);
+    const hayCobros = filas.some((f) => f.venta_id && ventas.get(f.venta_id) && !ventas.get(f.venta_id)!.anulado);
+    const texto = generarTicketReservaHotel({
+      codigo: r.cloudbeds_reservation_id,
+      origen: r.fuente_nombre,
+      cancelada: r.estado === 'cancelada',
+      huesped: nombreHuesped(r),
+      telefono: r.huesped_telefono,
+      llegada: diaSemana(r.llegada),
+      salida: diaSemana(r.salida),
+      noches,
+      cabanas: filas.map((f) => ({ nombre: habitacionDeUnidad(habitaciones, f.room_type_id, f.room_id)?.nombre ?? f.cabana, adultos: f.adultos, ninos: f.ninos, precio: f.total_estadia })),
+      extras: filas.flatMap((f) => f.extras.filter((e) => e.monto > 0).map((e) => ({ descripcion: filas.length > 1 ? `${e.descripcion} (${f.cabana})` : e.descripcion, monto: e.monto }))),
+      plan: r.plan_alimentacion?.nombre ?? null,
+      mascotas: filas.filter((f) => f.mascota).map((f) => (filas.length > 1 ? `${textoMascota(f.mascota!)} (${f.cabana})` : textoMascota(f.mascota!))),
+      notas: [
+        ...(r.notas ? [r.notas] : []),
+        ...[...new Set(filas.flatMap((f) => f.notas_items.filter((n) => n.grupo && !n.extra_id).map((n) => n.texto)))],
+        ...filas.flatMap((f) => f.notas_items.filter((n) => !n.grupo && (!n.extra_id || !f.extras.some((e) => e.id === n.extra_id))).map((n) => (filas.length > 1 ? `${n.texto} (${f.cabana})` : n.texto))),
+        ...filas.flatMap((f) => f.notas_items.filter((n) => n.extra_id && f.extras.some((e) => e.id === n.extra_id)).map((n) => {
+          const e = f.extras.find((x) => x.id === n.extra_id)!;
+          return `${e.descripcion}: ${n.texto}${filas.length > 1 ? ` (${f.cabana})` : ''}`;
+        })),
+      ],
+      total,
+      pagado: hayCobros ? cifrasCobro?.pagado ?? 0 : null,
+      saldo: hayCobros ? cifrasCobro?.saldo ?? null : null,
+    }, true);
+    setTicketPrevia(texto);
+  };
+
   const copiarCodigo = (codigo: string) => { void navigator.clipboard.writeText(codigo); showToast.success('Código copiado al portapapeles'); };
 
   const elegirCabana = (h: ReservaHotel) => {
@@ -473,6 +514,7 @@ export function ReservaDrawer({ open, reserva, divergencia, reservas = [], onAbr
                 </DropdownMenuTrigger>
                 <DropdownMenuContent>
                   <DropdownMenuItem onSelect={() => imprimir(false)}><Printer size={18} aria-hidden /> Imprimir la reserva</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={imprimirTicket}><Receipt size={18} aria-hidden /> Imprimir ticket POS</DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => imprimir(true)}><Gift size={18} aria-hidden /> Imprimir hoja de regalo</DropdownMenuItem>
                   <DropdownMenuSeparator />
                   {r.huesped_email ? (
@@ -785,6 +827,13 @@ export function ReservaDrawer({ open, reserva, divergencia, reservas = [], onAbr
             </div>
           </div>
         )}
+        <TicketPreviewModal
+          opened={ticketPrevia !== null}
+          onClose={() => setTicketPrevia(null)}
+          title="Ticket de reserva"
+          content={ticketPrevia ?? ''}
+          onPrint={() => { if (ticketPrevia) void imprimirConAviso(() => queueRawReceiptPrint(ticketPrevia, 'Reserva hotel'), 'Ticket de reserva'); }}
+        />
       </SheetContent>
     </Sheet>
   );

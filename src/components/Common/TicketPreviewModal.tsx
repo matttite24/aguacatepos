@@ -81,7 +81,8 @@ export function TicketPreviewModal({
 
  const stripEscPos = (text: string) =>
  text
- .replace(new RegExp(`${ESC}[@Eae!]\\x00?`,'g'),'')
+ .replace(new RegExp(`${ESC}@`,'g'),'')
+ .replace(new RegExp(`${ESC}[Eae!][\\s\\S]`,'g'),'')
  .replace(new RegExp(`${GS}[Vv][ABab]\\x05?`,'g'),'')
  .replace(new RegExp(`${ESC}\\[[0-9;]*[A-Za-z]`,'g'),'');
 
