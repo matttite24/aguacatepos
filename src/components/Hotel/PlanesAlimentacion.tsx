@@ -8,7 +8,8 @@ import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { showToast } from '@/lib/toast';
 import { EstadoBadge } from '../Common/EstadoBadge';
-import { actualizarPlan, crearPlan, incluyeDelPlan, planesDisponibles, type PlanAlimentacion } from '../../lib/hotelPlanesApi';
+import { propagarPlanAReservasHotel } from '../../lib/hotelReservasApi';
+import { actualizarPlan, copiaDePlan, crearPlan, incluyeDelPlan, planesDisponibles, type PlanAlimentacion } from '../../lib/hotelPlanesApi';
 import { dinero } from './detalle/formatos';
 
 interface Props {
@@ -136,7 +137,13 @@ function EditorPlan({ valor, ordenSiguiente, onClose, onGuardado }: { valor: Pla
     setGuardando(true);
     try {
       if (actual) await actualizarPlan(actual.id, datos); else await crearPlan(datos, ordenSiguiente);
-      showToast.success(actual ? 'Plan actualizado' : 'Plan creado');
+      // Las reservas vigentes que usan este plan guardan una copia: se refrescan con lo nuevo.
+      let actualizadas = 0;
+      if (actual) {
+        try { actualizadas = await propagarPlanAReservasHotel(copiaDePlan({ ...actual, ...datos })); }
+        catch (e) { showToast.fallo('actualizar las reservas con el nuevo plan', e); }
+      }
+      showToast.success(actual ? 'Plan actualizado' : 'Plan creado', actualizadas > 0 ? `${actualizadas} ${actualizadas === 1 ? 'reserva actualizada' : 'reservas actualizadas'}` : undefined);
       onGuardado();
     } catch (e) {
       showToast.fallo('guardar el plan', e);

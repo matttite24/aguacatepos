@@ -883,6 +883,32 @@ export async function sincronizarExtraPlanHotel(r: Pick<ReservaHotel, 'id' | 'pl
   });
 }
 
+/**
+ * Tras editar un plan, deja la copia guardada en las reservas vigentes que lo usan (no canceladas, con salida de hoy en adelante)
+ * y recalcula su extra si el plan se cobraba o se cobra ahora. Las reservas pasadas conservan lo que se les dio. Devuelve cuántas se actualizaron.
+ */
+export async function propagarPlanAReservasHotel(plan: PlanReserva): Promise<number> {
+  if (!planReservaDisponible) return 0;
+  const hoy = new Date().toLocaleDateString('en-CA');
+  const { data, error } = await supabase
+    .from('hotel_reservas')
+    .select('id, adultos, ninos, llegada, salida, plan_alimentacion')
+    .eq('organization_id', orgActiva())
+    .neq('estado', 'cancelada')
+    .gte('salida', hoy)
+    .eq('plan_alimentacion->>id', plan.id);
+  if (error) throw new Error(error.message);
+  let hechas = 0;
+  for (const r of (data ?? []) as Array<Pick<ReservaHotel, 'id' | 'adultos' | 'ninos' | 'llegada' | 'salida' | 'plan_alimentacion'>>) {
+    const antes = r.plan_alimentacion;
+    if (antes && JSON.stringify(antes) === JSON.stringify(plan)) continue;
+    await actualizar(r.id, { plan_alimentacion: plan });
+    if (planSeCobra(antes) || planSeCobra(plan)) await sincronizarExtraPlanHotel({ ...r, plan_alimentacion: plan });
+    hechas++;
+  }
+  return hechas;
+}
+
 /** Asigna (o quita) el plan de alimentación de una reserva. Informativo: no cambia el total ni va a Cloudbeds. */
 export async function cambiarPlanReservaHotel(r: ReservaHotel, plan: PlanReserva | null, usuario?: string): Promise<ReservaHotel> {
   if (!planReservaDisponible) throw new Error('Para guardar el plan ejecuta la migración 20261019000200_hotel_planes_alimentacion.sql en Supabase');
