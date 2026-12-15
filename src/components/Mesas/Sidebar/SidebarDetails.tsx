@@ -692,7 +692,8 @@ export function SidebarDetails({
  // "Anular" pasa a ser "Cancelar", sin motivo.
  const mesaSinItems = kitchenGrupo
  ? kitchenGrupo.vivos.length === 0
- : !itemsCocina.some((i: any) => !i.anulado);
+ // Las partes de un reparto de valor no van a cocina pero sí son consumo: con solo partes la mesa no está vacía.
+ : !comandaItems.some((i: any) => !i.anulado);
 
  // Mesa Múltiple: un solo ticket a cocina con lo pendiente de TODAS las
  // subcomandas (ítems iguales juntos, sin nombres de subcomanda).

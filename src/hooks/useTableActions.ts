@@ -230,8 +230,17 @@ export function useTableActions() {
             rxDb.ventas.find({ selector: { comanda_id: { $in: ids }, _deleted: { $ne: true } } }).exec(),
           ])
         : [[], [], []];
-      if (items.some((i: any) => !i.anulado && (i.cantidad || 0) > 0) || pagos.length > 0 || ventas.length > 0) {
-        showToast.warning('No se puede cerrar la mesa', 'Tiene productos o cobros; usa «Anular».');
+      const hayProductos = items.some((i: any) => !i.anulado && (i.cantidad || 0) > 0);
+      if (hayProductos || pagos.length > 0 || ventas.length > 0) {
+        // El botón «Cancelar» se ofrece cuando la comanda que se ve no tiene productos, pero la mesa puede tener algo que no se ve
+        // (otra comanda abierta, un cobro o una venta). En vez de dejar un callejón sin salida, se dice qué hay y se abre la anulación.
+        const que = [
+          hayProductos && 'productos',
+          pagos.length > 0 && 'cobros',
+          ventas.length > 0 && 'una venta',
+        ].filter(Boolean).join(', ');
+        showToast.warning('No se puede cerrar vacía', `La mesa tiene ${que}${comandas.length > 1 ? ` en ${comandas.length} comandas` : ''}. Anúlala con un motivo.`);
+        await handleTableAction(mesa, 'cancelar', onComplete, setCheckoutView);
         return;
       }
       if (items.length > 0) {
