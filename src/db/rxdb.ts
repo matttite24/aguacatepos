@@ -1450,7 +1450,9 @@ export function startVerticalReplication(db: RxDatabase<VerticalCollections>) {
                 }
               }
 
-              if (parentsToBootstrap.length > 0) {
+              // Con tope de intentos: si tras subir el padre la consulta sigue sin verlo (otra organización, RLS…), antes este
+              // `continue` repetía la misma consulta sin fin y saturaba la red y la consola.
+              if (parentsToBootstrap.length > 0 && maxRetries > 0) {
                 const { error: bootstrapError } = await supabase
                   .from('comandas')
                   .upsert(parentsToBootstrap.map(stripUndefined), { onConflict: 'id' })
@@ -1463,6 +1465,7 @@ export function startVerticalReplication(db: RxDatabase<VerticalCollections>) {
                   return []
                 }
 
+                maxRetries--
                 continue
               }
 
