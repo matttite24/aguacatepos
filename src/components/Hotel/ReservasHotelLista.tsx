@@ -1,6 +1,6 @@
 import { useCallback, useContext, useMemo, useState, type KeyboardEvent } from 'react';
 import dayjs from 'dayjs';
-import { ArrowDown, ArrowUp, MagnifyingGlass, PawPrint, Plus, SignIn, SignOut, SlidersHorizontal, WarningCircle, X } from '@phosphor-icons/react';
+import { ArrowDown, ArrowUp, DownloadSimple, MagnifyingGlass, PawPrint, Plus, SignIn, SignOut, SlidersHorizontal, WarningCircle, X } from '@phosphor-icons/react';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -28,6 +28,7 @@ import { initVerticalRxDb } from '../../db/rxdb';
 import { showToast } from '@/lib/toast';
 import { claveEnlace, habitacionDeUnidad, type HabitacionHotel } from '../../lib/hotelHabitacionesApi';
 import type { Divergencia } from '../../lib/hotelReconciliar';
+import { descargarCsv, exportarReservasMeta } from '../../lib/exportarMeta';
 
 interface Props {
   reservas: ReservaHotel[];
@@ -373,6 +374,7 @@ export function ReservasHotelLista({ reservas, habitaciones, onAbrir, divergenci
                 </div>
               </PopoverContent>
             </Popover>
+            {puedeGestionar && <ExportarMeta reservas={reservas} hoy={hoy} />}
           </div>
 
           {aplicados.length > 0 && (
@@ -533,5 +535,46 @@ function GrupoFiltro<T extends string>({ titulo, opciones, seleccion, onToggle }
         {opciones.map((o) => <FiltroChip key={o.value} activo={seleccion.has(o.value)} onClick={() => onToggle(o.value)}>{o.label}</FiltroChip>)}
       </div>
     </div>
+  );
+}
+
+/** Descarga las reservas nuevas (por fecha de creación) como CSV de conversiones offline para Meta: cliente, valor y detalle de la reserva. */
+function ExportarMeta({ reservas, hoy }: { reservas: ReservaHotel[]; hoy: string }) {
+  const [desde, setDesde] = useState(dayjs(hoy).subtract(6, 'day').format('YYYY-MM-DD'));
+  const [hasta, setHasta] = useState(hoy);
+  const valido = !!desde && !!hasta && desde <= hasta;
+  const vista = useMemo(() => (valido ? exportarReservasMeta(reservas, desde, hasta) : null), [reservas, desde, hasta, valido]);
+  const descargar = () => {
+    if (!vista || vista.filas === 0) return;
+    descargarCsv(vista.csv, `meta_compras_${desde}_a_${hasta}`);
+    showToast.success(`${plural(vista.filas, 'reserva exportada', 'reservas exportadas')}`);
+  };
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button type="button" title="Exportar reservas nuevas para subir a Meta como conversiones" className="h-10 pointer-coarse:h-11 px-4 shrink-0 rounded-2xl border border-border bg-card t-cuerpo-fuerte text-foreground inline-flex items-center gap-2 hover:bg-muted cursor-pointer transition-colors">
+          <DownloadSimple size={18} weight="bold" aria-hidden /> <span className="hidden sm:inline">Exportar a Meta</span>
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-[min(24rem,calc(100vw-2rem))] p-4 flex flex-col gap-3">
+        <div>
+          <h3 className="t-titulo text-foreground">Exportar a Meta</h3>
+          <p className="t-meta text-muted-foreground">Reservas creadas en el rango, como compras (Purchase) con los datos del cliente y su valor. Súbelo en Administrador de eventos › Subir eventos offline.</p>
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          <label className="flex flex-col gap-1 t-etiqueta text-muted-foreground">Desde<Input type="date" value={desde} max={hasta} onChange={(e) => setDesde(e.target.value)} className="h-10 text-base" /></label>
+          <label className="flex flex-col gap-1 t-etiqueta text-muted-foreground">Hasta<Input type="date" value={hasta} min={desde} onChange={(e) => setHasta(e.target.value)} className="h-10 text-base" /></label>
+        </div>
+        {vista && (
+          <div className="t-meta text-muted-foreground flex flex-col gap-1">
+            <span className="text-foreground t-cuerpo-fuerte tabular-nums">{plural(vista.filas, 'reserva', 'reservas')} · {dinero(vista.total)}</span>
+            {vista.omitidas.length > 0 && <span>Omitidas ({vista.omitidas.length}): {vista.omitidas.map((o) => `${o.nombre} (${o.motivo})`).join(', ')}</span>}
+          </div>
+        )}
+        <Button type="button" className="w-full h-11 gap-2" disabled={!vista || vista.filas === 0} onClick={descargar}>
+          <DownloadSimple size={16} weight="bold" /> Descargar CSV
+        </Button>
+      </PopoverContent>
+    </Popover>
   );
 }
