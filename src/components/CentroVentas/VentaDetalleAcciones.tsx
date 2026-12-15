@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { limpiarReferencia } from '../../lib/nombreMesa';
 import {
   Receipt, Prohibit, Trash,
@@ -6,6 +6,7 @@ import {
   CloudCheck, CloudWarning, ArrowsClockwise,
 } from '@phosphor-icons/react';
 import { Button } from '@/components/ui/button';
+import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import {
   Dialog,
   DialogContent,
@@ -27,6 +28,8 @@ import { VentaEstadia } from './VentaEstadia';
 import { ArchivoVentaCard } from './ArchivoVentaCard';
 import { VentaAccionesBar } from './VentaAccionesBar';
 import { MovimientoHistorialCard } from './MovimientoHistorialCard';
+import { VentaResumenPanel } from './VentaResumenPanel';
+import { balanceVenta } from '../../lib/balanceVenta';
 import { VentaComandasPanel } from './VentaComandasPanel';
 import { VentaReservasHotelPanel } from './VentaReservasHotelPanel';
 import { useComandasDeVenta } from '../../hooks/useComandasDeVenta';
@@ -86,9 +89,9 @@ const MOVIMIENTO_COLOR: Record<VentaMovimientoTipo, string> = {
  * barra de acción fija abajo. Cada acción agrega un movimiento nuevo —
  * nunca edita el historial existente.
  */
-type PestanaVenta = 'historial' | 'archivos' | 'comandas' | 'reservas';
+type PestanaVenta = 'historial' | 'resumen' | 'archivos' | 'comandas' | 'reservas';
 const pestanasDe = (esHotel: boolean): Array<[PestanaVenta, string]> => [
-  ['historial', 'Historial'], ['archivos', 'Archivos'], ['comandas', 'Comandas'], ...(esHotel ? [['reservas', 'Reservas Hotel'] as [PestanaVenta, string]] : []),
+  ['historial', 'Historial'], ['archivos', 'Archivos'], ['comandas', 'Comandas'], ...(esHotel ? [['reservas', 'Reservas Hotel'] as [PestanaVenta, string]] : []), ['resumen', 'Resumen'],
 ];
 
 export function VentaDetalleAcciones({ item }: VentaDetalleAccionesProps) {
@@ -101,7 +104,9 @@ export function VentaDetalleAcciones({ item }: VentaDetalleAccionesProps) {
   const { clientes } = useRxClientes();
   const clienteVenta = venta.cliente_id ? clientes.find((c: any) => c.id === venta.cliente_id) : undefined;
   // Pestaña del detalle: movimientos de la venta o las comandas vinculadas.
-  const [pestana, setPestana] = useState<'historial' | 'archivos' | 'comandas' | 'reservas'>('historial');
+  const [pestana, setPestana] = useState<PestanaVenta>('historial');
+  // Diferencias del balance: se avisan en la pestaña Resumen sin tener que abrirla.
+  const diferenciasBalance = useMemo(() => balanceVenta(item).alertas.length, [item]);
   const [cantidadReservas, setCantidadReservas] = useState(0);
   const esHotel = venta.origen === 'reserva_hotel';
   const comandasDeVenta = useComandasDeVenta(venta, movimientos);
@@ -300,27 +305,27 @@ export function VentaDetalleAcciones({ item }: VentaDetalleAccionesProps) {
         </Dialog>
 
         {/* Pestañas: historial de movimientos / archivos / comandas de la venta */}
-        <div className="flex flex-col gap-3">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1 w-fit">
-              {pestanasDe(esHotel).map(([id, label]) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => setPestana(id)}
-                  className={cn('px-4 py-1.5 rounded-2xl t-dato cursor-pointer transition-colors',
-                    pestana === id ? 'bg-card text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground')}
-                >
-                  {label}
-                  {(id === 'comandas' ? cantidadComandas : id === 'archivos' ? item.documentosAdjuntos.length : id === 'reservas' ? cantidadReservas : 0) > 0 && (
-                    <span className={cn('ml-1.5 inline-flex min-w-5 h-5 px-1.5 items-center justify-center rounded-full t-dato tabular-nums',
-                      pestana === id ? 'bg-primary text-primary-foreground' : 'bg-muted-foreground/20 text-muted-foreground')}>
-                      {id === 'comandas' ? cantidadComandas : id === 'reservas' ? cantidadReservas : item.documentosAdjuntos.length}
-                    </span>
-                  )}
-                </button>
-              ))}
-            </div>
+        <Tabs value={pestana} onValueChange={(v) => setPestana(v as PestanaVenta)} className="gap-3">
+          <div className="@container flex items-center justify-between gap-2">
+            <TabsList aria-label="Secciones de la venta" className="flex-1 min-w-0">
+              {pestanasDe(esHotel).map(([id, label]) => {
+                const cantidad = id === 'comandas' ? cantidadComandas : id === 'archivos' ? item.documentosAdjuntos.length : id === 'reservas' ? cantidadReservas : 0;
+                return (
+                  <TabsTrigger key={id} value={id}>
+                    {label}
+                    {cantidad > 0 && (
+                      <span className={cn('inline-flex min-w-5 h-5 px-1.5 items-center justify-center rounded-full t-dato tabular-nums',
+                        pestana === id ? 'bg-primary text-primary-foreground' : 'bg-muted-foreground/20 text-muted-foreground')}>
+                        {cantidad}
+                      </span>
+                    )}
+                    {id === 'resumen' && diferenciasBalance > 0 && !item.anulado && (
+                      <span title="Diferencias por revisar" className="inline-flex min-w-5 h-5 px-1.5 items-center justify-center rounded-full t-dato tabular-nums bg-warning-soft text-warning-foreground">{diferenciasBalance}</span>
+                    )}
+                  </TabsTrigger>
+                );
+              })}
+            </TabsList>
             <div className="flex items-center gap-1 shrink-0">
             <Button
               type="button"
@@ -328,7 +333,8 @@ export function VentaDetalleAcciones({ item }: VentaDetalleAccionesProps) {
               size="sm"
               onClick={handleVerificarSync}
               disabled={checkingSync}
-              title="Verificar si esta venta está sincronizada en Supabase"
+              title={syncResult === 'ok' ? 'Sincronizada con Supabase' : syncResult === 'reintentado' ? 'No estaba sincronizada: reenviada' : syncResult === 'error' ? 'Error al sincronizar' : 'Verificar si esta venta está sincronizada en Supabase'}
+              aria-label={syncResult === 'ok' ? 'Sincronizada' : syncResult === 'reintentado' ? 'Reenviada' : syncResult === 'error' ? 'Error de sincronización' : 'Sincronizar venta'}
               className={cn(
                 "shrink-0 gap-1.5 t-meta text-muted-foreground hover:text-foreground",
                 syncResult === 'reintentado' && "text-warning-foreground hover:text-warning-foreground",
@@ -344,19 +350,23 @@ export function VentaDetalleAcciones({ item }: VentaDetalleAccionesProps) {
               ) : (
                 <ArrowsClockwise size={14} weight="bold" />
               )}
-              {checkingSync
-                ? 'Verificando...'
-                : syncResult === 'ok'
-                  ? 'Sincronizada'
-                  : syncResult === 'reintentado'
-                    ? 'Reenviada'
-                    : syncResult === 'error'
-                      ? 'Error de sync'
-                      : 'Sincronizar'}
+              {/* Sin espacio (fila angosta) queda solo el icono; el estado se lee en el tooltip y en el color. */}
+              <span className="hidden @xl:inline">
+                {checkingSync
+                  ? 'Verificando...'
+                  : syncResult === 'ok'
+                    ? 'Sincronizada'
+                    : syncResult === 'reintentado'
+                      ? 'Reenviada'
+                      : syncResult === 'error'
+                        ? 'Error de sync'
+                        : 'Sincronizar'}
+              </span>
             </Button>
             </div>
           </div>
-          {pestana === 'archivos' && (
+          <TabsContent value="archivos">
+          {(
             item.documentosAdjuntos.length === 0 ? (
               <p className="t-meta text-muted-foreground py-2">Esta venta no tiene archivos. Adjunta uno desde «Comentar / Adjuntar».</p>
             ) : (
@@ -373,9 +383,12 @@ export function VentaDetalleAcciones({ item }: VentaDetalleAccionesProps) {
               </div>
             )
           )}
-          {pestana === 'reservas' && esHotel && <VentaReservasHotelPanel ventaId={venta.id} onCantidad={setCantidadReservas} />}
-          {pestana === 'comandas' && <VentaComandasPanel relacionadas={comandasDeVenta} />}
-          {pestana === 'historial' && [...movimientos].reverse().map(m => (
+          </TabsContent>
+          <TabsContent value="resumen"><VentaResumenPanel item={item} /></TabsContent>
+          {esHotel && <TabsContent value="reservas"><VentaReservasHotelPanel ventaId={venta.id} onCantidad={setCantidadReservas} /></TabsContent>}
+          <TabsContent value="comandas"><VentaComandasPanel relacionadas={comandasDeVenta} /></TabsContent>
+          <TabsContent value="historial" className="flex flex-col gap-3">
+          {[...movimientos].reverse().map(m => (
             <MovimientoHistorialCard
               key={m.id}
               ventaId={venta.id}
@@ -386,7 +399,8 @@ export function VentaDetalleAcciones({ item }: VentaDetalleAccionesProps) {
               colorClasses={MOVIMIENTO_COLOR[m.tipo]}
             />
           ))}
-        </div>
+          </TabsContent>
+        </Tabs>
       </div>
 
       </div>
