@@ -24,7 +24,7 @@ import { CierreReporteVista } from './CierreReporteVista';
 import type { CierreTurno } from '../../lib/cierreTurno';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import { useCierresDelDia } from '../../hooks/useCierresDelDia';
-import { guardarCierreTurno } from '../../lib/cierresTurnoApi';
+import { guardarCierreTurno, enviarCorreoCierre } from '../../lib/cierresTurnoApi';
 import { marcarMovimientosCerrados } from '../../db/rxdb';
 
 interface AsistenteCierreTurnoProps {
@@ -257,6 +257,10 @@ function CierreDelDia({ date, items, onSelectVenta }: AsistenteCierreTurnoProps)
           ticket: foto.datos,
         });
         guardadoEnNubeRef.current = true;
+        // Correo al administrador con el resumen y lo pendiente. En segundo plano: no retrasa ni bloquea el cierre.
+        void enviarCorreoCierre(id).then((r) => {
+          if (!r.enviado && r.motivo && !/ya enviado/.test(r.motivo)) showToast.info('Turno cerrado sin correo', r.motivo);
+        });
       }
       await marcarMovimientosCerrados(foto.resumen.movimientosIncluidos, id);
       try { sessionStorage.removeItem(claveBorrador); } catch { /* sin almacenamiento */ }

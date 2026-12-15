@@ -18,6 +18,7 @@ type OrgForm = {
   telefono: string;
   direccion: string;
   email: string;
+  email_cierres: string;
   logo_url: string;
 };
 
@@ -27,6 +28,7 @@ const EMPTY_FORM: OrgForm = {
   telefono: '',
   direccion: '',
   email: '',
+  email_cierres: '',
   logo_url: '',
 };
 
@@ -65,6 +67,7 @@ export default function AjustesOrganizacion() {
           telefono: data?.telefono || '',
           direccion: data?.direccion || '',
           email: data?.email || '',
+          email_cierres: data?.email_cierres || '',
           logo_url: data?.logo_url || '',
         });
         setOrgCache(data || {});
@@ -98,6 +101,7 @@ export default function AjustesOrganizacion() {
         telefono: form.telefono.trim() || null,
         direccion: form.direccion.trim() || null,
         email: form.email.trim() || null,
+        email_cierres: form.email_cierres.trim() || null,
         logo_url: form.logo_url.trim() || null,
         _modified: new Date().toISOString(),
       };
@@ -153,6 +157,7 @@ export default function AjustesOrganizacion() {
           <Campo etiqueta="Teléfono" htmlFor="org-tel"><Input id="org-tel" type="text" placeholder="Ej. +593 99 123 4567" {...campo('telefono')} /></Campo>
           <Campo etiqueta="Dirección" htmlFor="org-dir"><Input id="org-dir" type="text" placeholder="Ej. Av. Principal 123 y Calle 4" {...campo('direccion')} /></Campo>
           <Campo etiqueta="Correo de contacto" htmlFor="org-email"><Input id="org-email" type="email" placeholder="Ej. reservas@tuhotel.com" {...campo('email')} /></Campo>
+          <Campo etiqueta="Correos del cierre de turno" htmlFor="org-email-cierres"><Input id="org-email-cierres" type="text" placeholder="Ej. admin@tuhotel.com, gerencia@tuhotel.com (vacío = administradores)" {...campo('email_cierres')} /></Campo>
           <Campo etiqueta="Logo para correos" htmlFor="org-logo">
             <div className="flex items-center gap-3">
               {form.logo_url && <img src={form.logo_url} alt="Logo" className="h-12 max-w-40 object-contain rounded border border-border bg-white p-1" />}

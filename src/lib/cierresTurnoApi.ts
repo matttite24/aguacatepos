@@ -62,3 +62,23 @@ export async function listarCierresDelDia(fechaDia: string): Promise<CierreTurno
     ticket: r.resumen && Object.keys(r.resumen).length > 0 ? (r.resumen as DatosTicketCierre) : null,
   }));
 }
+
+/**
+ * Pide al servidor que envíe por correo el resumen de un cierre ya guardado (Edge Function `enviar-correo-cierre`, vía Resend).
+ * El destinatario y el contenido salen de la base, no de aquí. Nunca lanza: el turno ya está cerrado y, si falla, solo se
+ * devuelve el motivo.
+ */
+export async function enviarCorreoCierre(cierreId: string): Promise<{ enviado: boolean; motivo?: string }> {
+  try {
+    const { data, error } = await supabase.functions.invoke('enviar-correo-cierre', { body: { cierre_id: cierreId } });
+    if (error) {
+      const ctx = (error as { context?: Response }).context;
+      const cuerpo = ctx ? await ctx.json().catch(() => null) : null;
+      throw new Error(cuerpo?.error ?? error.message);
+    }
+    return { enviado: data?.enviado === true, motivo: data?.motivo };
+  } catch (e) {
+    console.warn('No se pudo enviar el correo del cierre', e);
+    return { enviado: false, motivo: e instanceof Error ? e.message : 'Error desconocido' };
+  }
+}
