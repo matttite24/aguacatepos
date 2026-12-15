@@ -222,18 +222,28 @@ function normalizar(fila: unknown): ReservaHotel {
 }
 
 /** Reservas que se solapan con el rango [desde, hasta] (AAAA-MM-DD), por llegada. */
+/** Filas por página: Supabase corta en silencio las respuestas en 1000, así que se pide por páginas. */
+const PAGINA = 1000;
+
 export async function listarReservasHotel(desde: string, hasta: string): Promise<ReservaHotel[]> {
-  const consultar = () => supabase
+  const consultar = (inicio: number) => supabase
     .from('hotel_reservas')
     .select(columnas())
     .eq('organization_id', orgActiva())
     .lte('llegada', hasta)
     .gte('salida', desde)
-    .order('llegada', { ascending: true });
-  let { data, error } = await consultar();
-  for (let i = 0; i < 2 && columnaInexistente(error) && desactivarColumnaFaltante(error?.message ?? ''); i++) ({ data, error } = await consultar());
-  if (error) throw new Error(error.message);
-  return (data ?? []).map(normalizar);
+    .order('llegada', { ascending: true })
+    .order('id', { ascending: true })
+    .range(inicio, inicio + PAGINA - 1);
+  const filas: any[] = [];
+  for (let inicio = 0; ; inicio += PAGINA) {
+    let { data, error } = await consultar(inicio);
+    for (let i = 0; i < 2 && columnaInexistente(error) && desactivarColumnaFaltante(error?.message ?? ''); i++) ({ data, error } = await consultar(inicio));
+    if (error) throw new Error(error.message);
+    filas.push(...((data ?? []) as any[]));
+    if ((data?.length ?? 0) < PAGINA) break;
+  }
+  return filas.map(normalizar);
 }
 
 /** Reservas tocadas desde `inicio` (ISO): creadas, cambiadas o con aviso de Cloudbeds hoy. Alimenta el centro de actividad. */
@@ -254,16 +264,23 @@ export async function listarReservasHotelActividad(inicio: string): Promise<Rese
 /** Anota en el historial de cada reserva que se hizo el check-in o el check-out en Cloudbeds desde el POS. */
 /** Valor de la tarifa de las reservas creadas entre `desde` y `hasta` (ISO), sin las canceladas: para la evolución por fecha de reserva. */
 export async function listarReservasCreadasHotel(desde: string, hasta: string): Promise<Array<{ creada: string; monto: number }>> {
-  const { data, error } = await supabase
-    .from('hotel_reservas')
-    .select('created_at, total_estadia')
-    .eq('organization_id', orgActiva())
-    .neq('estado', 'cancelada')
-    .gte('created_at', desde)
-    .lte('created_at', hasta)
-    .limit(5000);
-  if (error) throw new Error(error.message);
-  return (data ?? []).map((f) => ({ creada: f.created_at as string, monto: Number(f.total_estadia) || 0 }));
+  const filas: Array<{ created_at: string; total_estadia: number | null }> = [];
+  for (let inicio = 0; ; inicio += PAGINA) {
+    const { data, error } = await supabase
+      .from('hotel_reservas')
+      .select('created_at, total_estadia')
+      .eq('organization_id', orgActiva())
+      .neq('estado', 'cancelada')
+      .gte('created_at', desde)
+      .lte('created_at', hasta)
+      .order('created_at', { ascending: true })
+      .order('id', { ascending: true })
+      .range(inicio, inicio + PAGINA - 1);
+    if (error) throw new Error(error.message);
+    filas.push(...(data ?? []));
+    if ((data?.length ?? 0) < PAGINA) break;
+  }
+  return filas.map((f) => ({ creada: f.created_at as string, monto: Number(f.total_estadia) || 0 }));
 }
 
 /** Un extra con la reserva a la que pertenece (para las métricas). */
@@ -276,17 +293,24 @@ export interface ExtraConReserva { reserva_id: string; cabana: string; extra: Ex
  */
 export async function listarExtrasHotel(desde: string, hasta: string): Promise<ExtraConReserva[]> {
   const margen = new Date(new Date(desde).getTime() - 90 * 86400000).toISOString().slice(0, 10);
-  const { data, error } = await supabase
-    .from('hotel_reservas')
-    .select('id, cabana, extras')
-    .eq('organization_id', orgActiva())
-    .neq('estado', 'cancelada')
-    .gte('salida', margen)
-    .lte('created_at', hasta);
-  if (error) throw new Error(error.message);
+  const filas: Array<{ id: string; cabana: string | null; extras: unknown }> = [];
+  for (let inicio = 0; ; inicio += PAGINA) {
+    const { data, error } = await supabase
+      .from('hotel_reservas')
+      .select('id, cabana, extras')
+      .eq('organization_id', orgActiva())
+      .neq('estado', 'cancelada')
+      .gte('salida', margen)
+      .lte('created_at', hasta)
+      .order('id', { ascending: true })
+      .range(inicio, inicio + PAGINA - 1);
+    if (error) throw new Error(error.message);
+    filas.push(...(data ?? []));
+    if ((data?.length ?? 0) < PAGINA) break;
+  }
   const ini = new Date(desde).getTime(), fin = new Date(hasta).getTime();
   const r: ExtraConReserva[] = [];
-  for (const f of data ?? []) {
+  for (const f of filas) {
     if (!Array.isArray(f.extras)) continue;
     for (const e of f.extras as ExtraHotel[]) {
       const t = new Date(e.fecha).getTime();

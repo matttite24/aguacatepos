@@ -1,15 +1,17 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Bed, Coin, Package, Receipt, CalendarCheck, Percent, Wallet, Warning, CreditCard } from '@phosphor-icons/react';
-import { AreaChart, Area, BarChart, Bar, Cell, CartesianGrid, XAxis } from 'recharts';
+import { BarChart, Bar, Cell, CartesianGrid, XAxis } from 'recharts';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from '@/components/ui/chart';
-import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
 import dayjs from 'dayjs';
 import { OrdenTopToggle, type OrdenTop } from '../Common/OrdenTop';
 import { listarExtrasHotel, listarReservasHotel, listarReservasCreadasHotel, type ExtraConReserva, type ReservaHotel } from '../../lib/hotelReservasApi';
 import { listarHabitaciones } from '../../lib/hotelHabitacionesApi';
 import { calcularVenta } from '../../lib/ventaConMovimientos';
+import { money, variacion } from '../../lib/metricasUtil';
+import { GraficoEvolucion } from '../Metricas/GraficoEvolucion';
+import { Tarjeta, Detalle, Seccion, Barra } from '../Metricas/Tarjetas';
 
 interface Props {
   inicio: Date; fin: Date;
@@ -20,29 +22,29 @@ interface Props {
   ventas: any[];
 }
 
-const money = (v: number) => `$${v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-
 interface Linea { nombre: string; categoria: string; cantidad: number; total: number }
 
 // Cada extra a una línea de producto: el del menú con su nombre y categoría; el resto en grupos fijos.
 function agrupar(extras: ExtraConReserva[], menuPorId: Map<string, any>, catPorId: Map<string, string>) {
   const lineas = new Map<string, Linea>();
-  let total = 0, unidades = 0;
+  let total = 0, unidades = 0, plan = 0;
   const reservas = new Set<string>();
   for (const { reserva_id, extra: e } of extras) {
     const monto = Number(e.monto) || 0;
+    // El plan de alimentación es parte de la tarifa, no un extra vendido: se mide aparte para no inflar el ticket de extras.
+    if (e.origen === 'plan' && !e.producto_id) { plan += monto; continue; }
     // Los cargos de Cloudbeds con monto 0 son solo la marca de «ya cubierto con productos del POS»: no son venta.
     if (!monto && !e.producto_id) continue;
     const prod = e.producto_id ? menuPorId.get(e.producto_id) : undefined;
-    const nombre = prod?.nombre ?? (e.origen === 'plan' ? 'Plan de alimentación' : e.origen === 'cloudbeds' ? 'Otros cargos (Cloudbeds)' : e.descripcion);
-    const categoria = prod?.categoria_id ? (catPorId.get(prod.categoria_id) ?? 'Sin categoría') : e.origen === 'plan' ? 'Plan de alimentación' : e.origen === 'cloudbeds' ? 'Otros cargos (Cloudbeds)' : 'Sin categoría';
+    const nombre = prod?.nombre ?? (e.origen === 'cloudbeds' ? 'Otros cargos (Cloudbeds)' : e.descripcion);
+    const categoria = prod?.categoria_id ? (catPorId.get(prod.categoria_id) ?? 'Sin categoría') : e.origen === 'cloudbeds' ? 'Otros cargos (Cloudbeds)' : 'Sin categoría';
     const cant = e.producto_id ? Number(e.cantidad) || 1 : 1;
     const l = lineas.get(nombre) ?? { nombre, categoria, cantidad: 0, total: 0 };
     l.cantidad += cant; l.total += monto;
     lineas.set(nombre, l);
     total += monto; unidades += cant; reservas.add(reserva_id);
   }
-  return { lineas: [...lineas.values()], total, unidades, reservas: reservas.size };
+  return { lineas: [...lineas.values()], total, unidades, reservas: reservas.size, plan };
 }
 
 
@@ -170,90 +172,14 @@ function pagosHotel(ventas: any[]) {
 
 const TITULO_METODO: Record<string, string> = { efectivo: 'Efectivo', tarjeta: 'Tarjeta', transferencia: 'Transferencia', otros: 'Otros' };
 
-function Tarjeta({ label, description, value, d, icon, invertir }: { label: string; description: string; value: string; d?: number | null; icon: React.ReactNode; invertir?: boolean }) {
-  const bueno = d == null ? true : invertir ? d <= 0 : d >= 0;
-  return (
-    <Card>
-      <CardContent className="flex flex-col justify-between gap-3">
-        <div className="flex items-start justify-between">
-          <div className="flex flex-col gap-1 min-w-0">
-            <span className="font-redonda t-cifra text-foreground">{value}</span>
-            <span className="t-etiqueta text-muted-foreground">{label}</span>
-            <span className="t-meta text-muted-foreground leading-snug">{description}</span>
-          </div>
-          <div className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 bg-muted text-muted-foreground">{icon}</div>
-        </div>
-        {d != null && (
-          <Badge variant="secondary" className={cn('w-fit t-dato', bueno ? 'bg-success-soft text-success-foreground' : 'bg-destructive-soft text-destructive')}>
-            {(d ?? 0) >= 0 ? '↑' : '↓'} {Math.abs(d).toFixed(1)}%
-          </Badge>
-        )}
-      </CardContent>
-    </Card>
-  );
-}
-
-/** Tarjeta de detalle: varias cifras secundarias en filas, con su variación si la hay. */
-function Detalle({ titulo, icon, filas }: { titulo: string; icon: React.ReactNode; filas: Array<{ label: string; valor: string; d?: number | null; invertir?: boolean }> }) {
-  return (
-    <Card>
-      <CardHeader>
-        <h3 className="font-redonda t-titulo text-foreground flex items-center gap-2"><span className="text-muted-foreground">{icon}</span>{titulo}</h3>
-      </CardHeader>
-      <CardContent className="flex flex-col divide-y divide-border">
-        {filas.map((f) => {
-          const bueno = f.d == null ? true : f.invertir ? f.d <= 0 : f.d >= 0;
-          return (
-            <div key={f.label} className="flex items-center justify-between gap-3 py-2 first:pt-0 last:pb-0">
-              <span className="t-cuerpo text-muted-foreground">{f.label}</span>
-              <span className="flex items-center gap-2 shrink-0">
-                {f.d != null && <span className={cn('t-dato tabular-nums', bueno ? 'text-success-foreground' : 'text-destructive')}>{f.d >= 0 ? '↑' : '↓'} {Math.abs(f.d).toFixed(0)}%</span>}
-                <span className="t-cuerpo-fuerte text-foreground tabular-nums">{f.valor}</span>
-              </span>
-            </div>
-          );
-        })}
-      </CardContent>
-    </Card>
-  );
-}
-
-function Seccion({ titulo, children }: { titulo: string; children: React.ReactNode }) {
-  return (
-    <section className="flex flex-col gap-4">
-      <h2 className="font-redonda t-titulo text-secondary-foreground">{titulo}</h2>
-      {children}
-    </section>
-  );
-}
-
-const delta = (a: number, b: number) => b === 0 ? (a === 0 ? null : 100) : ((a - b) / b) * 100;
-
-function Barra({ n, nombre, detalle, valor, pct }: { n: number; nombre: string; detalle: string; valor: string; pct: number }) {
-  return (
-    <div>
-      <div className="flex items-start justify-between gap-3 mb-1.5">
-        <div className="flex items-center gap-2.5 min-w-0 flex-1">
-          <span className={cn('shrink-0 h-6 min-w-8 px-2 rounded-full inline-flex items-center justify-center t-dato tabular-nums', n === 1 ? 'bg-foreground text-background' : 'bg-muted text-muted-foreground')}>#{n}</span>
-          <div className="min-w-0 flex-1">
-            <p className="t-cuerpo-fuerte text-foreground truncate">{nombre}</p>
-            <p className="t-meta text-muted-foreground">{detalle}</p>
-          </div>
-        </div>
-        <span className="t-cuerpo-fuerte text-foreground shrink-0">{valor}</span>
-      </div>
-      <div className="h-2 rounded-full bg-muted overflow-hidden">
-        <div className={cn('h-full rounded-full', n === 1 ? 'bg-info' : 'bg-info/50')} style={{ width: `${Math.min(100, pct)}%` }} />
-      </div>
-    </div>
-  );
-}
+const delta = variacion;
 
 /** Métricas del hotel: productos y extras añadidos a las reservas (leídos de Supabase, no están en RxDB). */
 export function MetricasHotel({ inicio, fin, inicioAnterior, finAnterior, menuItems, categorias, ventas }: Props) {
   const [actual, setActual] = useState<ExtraConReserva[] | null>(null);
   const [anterior, setAnterior] = useState<ExtraConReserva[]>([]);
   const [error, setError] = useState('');
+  const [cargando, setCargando] = useState(false);
   const [reservas, setReservas] = useState<ReservaHotel[]>([]);
   const [reservasAnt, setReservasAnt] = useState<ReservaHotel[]>([]);
   const [unidades, setUnidades] = useState(0);
@@ -263,7 +189,8 @@ export function MetricasHotel({ inicio, fin, inicioAnterior, finAnterior, menuIt
 
   useEffect(() => {
     let vivo = true;
-    setActual(null); setError('');
+    // Al cambiar de periodo se conserva lo que ya hay en pantalla (atenuado) en vez de volver a la pantalla de carga.
+    setCargando(true); setError('');
     Promise.all([
       listarExtrasHotel(inicio.toISOString(), fin.toISOString()),
       listarExtrasHotel(inicioAnterior.toISOString(), finAnterior.toISOString()),
@@ -271,8 +198,8 @@ export function MetricasHotel({ inicio, fin, inicioAnterior, finAnterior, menuIt
       listarReservasHotel(dia(inicioAnterior), dia(finAnterior)),
       listarHabitaciones(),
       listarReservasCreadasHotel(inicioAnterior.toISOString(), fin.toISOString()),
-    ]).then(([a, p, r, rp, hab, cr]) => { if (vivo) { setCreadas(cr); setActual(a); setAnterior(p); setReservas(r); setReservasAnt(rp); setUnidades(hab.filter((h) => h.activo).length); } })
-      .catch((e) => { if (vivo) setError(e instanceof Error ? e.message : 'No se pudieron cargar las métricas del hotel'); });
+    ]).then(([a, p, r, rp, hab, cr]) => { if (vivo) { setCargando(false); setCreadas(cr); setActual(a); setAnterior(p); setReservas(r); setReservasAnt(rp); setUnidades(hab.filter((h) => h.activo).length); } })
+      .catch((e) => { if (vivo) setCargando(false); if (vivo) setError(e instanceof Error ? e.message : 'No se pudieron cargar las métricas del hotel'); });
     return () => { vivo = false; };
   }, [inicio, fin, inicioAnterior, finAnterior]);
 
@@ -308,7 +235,7 @@ export function MetricasHotel({ inicio, fin, inicioAnterior, finAnterior, menuIt
   const totalMetodos = vAct.metodos.reduce((a, m) => a + m.total, 0);
 
   return (
-    <main className="flex-1 overflow-y-auto p-6 w-full flex flex-col gap-6">
+    <main className={cn('flex-1 overflow-y-auto p-6 w-full flex flex-col gap-6 transition-opacity', cargando && 'opacity-60 pointer-events-none')} aria-busy={cargando}>
       <Seccion titulo="Reservas y ventas">
         {/* Cuatro cifras principales arriba; el resto en tres tarjetas de detalle, para no llenar la pantalla de tarjetas iguales. */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -321,15 +248,15 @@ export function MetricasHotel({ inicio, fin, inicioAnterior, finAnterior, menuIt
           <Detalle titulo="Reservas" icon={<CalendarCheck size={18} weight="bold" />} filas={[
             { label: 'Llegadas', valor: String(rAct.llegadas), d: delta(rAct.llegadas, rAnt.llegadas) },
             { label: 'Noches vendidas', valor: String(rAct.noches), d: delta(rAct.noches, rAnt.noches) },
-            { label: 'Canceladas', valor: String(rAct.canceladas), d: delta(rAct.canceladas, rAnt.canceladas), invertir: true },
+            { label: 'Canceladas (con llegada en el periodo)', valor: String(rAct.canceladas), d: delta(rAct.canceladas, rAnt.canceladas), invertir: true },
           ]} />
           <Detalle titulo="Cobranza" icon={<Receipt size={18} weight="bold" />} filas={[
-            { label: 'Ventas con saldo', valor: String(vAct.conSaldo) },
-            { label: 'Sin factura', valor: String(vAct.sinFactura) },
+            { label: 'Ventas con saldo (hoy)', valor: String(vAct.conSaldo) },
+            { label: 'Sin factura (hoy)', valor: String(vAct.sinFactura) },
           ]} />
           <Detalle titulo="Crédito" icon={<CreditCard size={18} weight="bold" />} filas={[
             { label: `Ventas a crédito (${vAct.creditoCantidad})`, valor: money(vAct.creditoMonto), d: delta(vAct.creditoMonto, vAnt.creditoMonto) },
-            { label: `Cartera por cobrar (${vAct.carteraCantidad})`, valor: money(vAct.carteraMonto) },
+            { label: `Cartera por cobrar hoy (${vAct.carteraCantidad})`, valor: money(vAct.carteraMonto) },
             { label: 'Crédito más antiguo', valor: vAct.carteraCantidad > 0 ? `${vAct.carteraAntiguedad} d` : '—' },
             { label: 'Clientes con deuda', valor: String(vAct.carteraClientes) },
           ]} />
@@ -367,76 +294,18 @@ export function MetricasHotel({ inicio, fin, inicioAnterior, finAnterior, menuIt
             )}
           </CardContent>
         </Card>
-        <Card>
-          <CardHeader>
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex flex-col gap-0.5">
-                <h3 className="font-redonda t-titulo text-foreground">Evolución de ventas</h3>
-                <p className="t-meta text-muted-foreground">Valor de las reservas creadas cada día (tarifa de la estadía), por fecha de reserva.</p>
-              </div>
-              <button type="button" aria-pressed={comparar} onClick={() => setComparar((v) => !v)}
-                className={cn('h-8 pointer-coarse:h-11 px-3 rounded-full border t-dato whitespace-nowrap cursor-pointer transition-colors shrink-0',
-                  comparar ? 'bg-muted text-foreground border-border' : 'bg-card text-muted-foreground border-border hover:text-foreground')}>
-                {comparar ? 'Comparando con periodo anterior' : 'Comparar con periodo anterior'}
-              </button>
-            </div>
-          </CardHeader>
-          <CardContent>
-            {totalReservado === 0 ? (
-              <div className="h-[230px] w-full flex items-center justify-center t-meta text-muted-foreground">Sin reservas creadas en el periodo.</div>
-            ) : (
-              <ChartContainer config={ventasChartConfig} className="h-[230px] w-full">
-                <AreaChart data={serie}>
-                  <CartesianGrid vertical={false} />
-                  <XAxis dataKey="fecha" tickLine={false} axisLine={false} tickMargin={8} />
-                  <ChartTooltip content={<ChartTooltipContent formatter={(value, name) => (
-                    <div className="flex w-full items-center justify-between gap-4">
-                      <span className="text-muted-foreground">{name === 'anterior' ? 'Periodo anterior' : 'Este periodo'}</span>
-                      <span className="font-mono font-bold text-foreground tabular-nums">{money(Number(value))}</span>
-                    </div>
-                  )} />} />
-                  {comparar && <Area dataKey="anterior" type="monotone" fill="none" stroke="var(--color-anterior)" strokeWidth={2} strokeDasharray="5 4" dot={false} />}
-                  <Area dataKey="monto" type="monotone" fill="var(--color-monto)" fillOpacity={0.2} stroke="var(--color-monto)" strokeWidth={2} />
-                </AreaChart>
-              </ChartContainer>
-            )}
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader>
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex flex-col gap-0.5">
-                <h3 className="font-redonda t-titulo text-foreground">Evolución de cobros</h3>
-                <p className="t-meta text-muted-foreground">Dinero cobrado cada día en las ventas del hotel, por fecha de pago.</p>
-              </div>
-              <button type="button" aria-pressed={comparar} onClick={() => setComparar((v) => !v)}
-                className={cn('h-8 pointer-coarse:h-11 px-3 rounded-full border t-dato whitespace-nowrap cursor-pointer transition-colors shrink-0',
-                  comparar ? 'bg-muted text-foreground border-border' : 'bg-card text-muted-foreground border-border hover:text-foreground')}>
-                {comparar ? 'Comparando con periodo anterior' : 'Comparar con periodo anterior'}
-              </button>
-            </div>
-          </CardHeader>
-          <CardContent>
-            {vAct.cobrado === 0 ? (
-              <div className="h-[230px] w-full flex items-center justify-center t-meta text-muted-foreground">Sin cobros del hotel en el periodo.</div>
-            ) : (
-              <ChartContainer config={cobrosChartConfig} className="h-[230px] w-full">
-                <AreaChart data={serieCobros}>
-                  <CartesianGrid vertical={false} />
-                  <XAxis dataKey="fecha" tickLine={false} axisLine={false} tickMargin={8} />
-                  <ChartTooltip content={<ChartTooltipContent formatter={(value, name) => (
-                    <div className="flex w-full items-center justify-between gap-4">
-                      <span className="text-muted-foreground">{name === 'anterior' ? 'Periodo anterior' : 'Este periodo'}</span>
-                      <span className="font-mono font-bold text-foreground tabular-nums">{money(Number(value))}</span>
-                    </div>
-                  )} />} />
-                  {comparar && <Area dataKey="anterior" type="monotone" fill="none" stroke="var(--color-anterior)" strokeWidth={2} strokeDasharray="5 4" dot={false} />}
-                  <Area dataKey="monto" type="monotone" fill="var(--color-monto)" fillOpacity={0.2} stroke="var(--color-monto)" strokeWidth={2} />
-                </AreaChart>
-              </ChartContainer>
-            )}
-          </CardContent>
-        </Card>
+        <GraficoEvolucion
+          titulo="Evolución de ventas"
+          descripcion="Valor de las reservas creadas cada día (tarifa de la estadía), por fecha de reserva."
+          data={serie} config={ventasChartConfig} comparar={comparar} onToggleComparar={() => setComparar((v) => !v)}
+          vacio={totalReservado === 0 ? 'Sin reservas creadas en el periodo.' : null}
+        />
+        <GraficoEvolucion
+          titulo="Evolución de cobros"
+          descripcion="Dinero cobrado cada día en las ventas del hotel, por fecha de pago."
+          data={serieCobros} config={cobrosChartConfig} comparar={comparar} onToggleComparar={() => setComparar((v) => !v)}
+          vacio={vAct.cobrado === 0 ? 'Sin cobros del hotel en el periodo.' : null}
+        />
         {vAct.metodos.length > 0 && (
           <Card>
             <CardHeader>
@@ -453,7 +322,7 @@ export function MetricasHotel({ inicio, fin, inicioAnterior, finAnterior, menuIt
 
       <Seccion titulo="Productos y extras">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <Tarjeta label="Extras vendidos" description="Productos y cargos añadidos a reservas." value={money(act.total)} d={delta(act.total, ant.total)} icon={<Coin size={20} weight="bold" />} />
+          <Tarjeta label="Extras vendidos" description={act.plan > 0 ? `Productos y cargos. Sin plan de alimentación (${money(act.plan)}).` : 'Productos y cargos añadidos a reservas.'} value={money(act.total)} d={delta(act.total, ant.total)} icon={<Coin size={20} weight="bold" />} />
           <Tarjeta label="Unidades" description="Productos y cargos en el periodo." value={String(act.unidades)} d={delta(act.unidades, ant.unidades)} icon={<Package size={20} weight="bold" />} />
           <Tarjeta label="Reservas con extras" description="Reservas con al menos un extra." value={String(act.reservas)} d={delta(act.reservas, ant.reservas)} icon={<Bed size={20} weight="bold" />} />
           <Tarjeta label="Extra por reserva" description="Promedio de extras por reserva." value={money(act.reservas ? act.total / act.reservas : 0)} d={delta(act.reservas ? act.total / act.reservas : 0, ant.reservas ? ant.total / ant.reservas : 0)} icon={<Receipt size={20} weight="bold" />} />

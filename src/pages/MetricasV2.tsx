@@ -1,8 +1,8 @@
 import { fechaLocal } from '../lib/fechaLocal';
 import { esParteRepartida, nombreBaseReparto } from '../lib/reparto';
 import { useCallback, useEffect, useMemo, useState } from'react';
-import { AreaChart, Area, BarChart, Bar, Cell, XAxis, CartesianGrid } from'recharts';
-import { Coin, Receipt, Warning, Tag, CalendarBlank, ArrowsClockwise, Plus, X, ListBullets, ForkKnife, Bed } from'@phosphor-icons/react';
+import { BarChart, Bar, Cell, XAxis, CartesianGrid } from'recharts';
+import { Coin, Receipt, Warning, Tag, CalendarBlank, ArrowsClockwise, Plus, X, ListBullets, ForkKnife, Bed, CalendarCheck } from'@phosphor-icons/react';
 import dayjs from'dayjs';
 import { initVerticalRxDb, forceSyncAll, pingSyncStatus } from'../db/rxdb';
 import { useDbEpoch } from'../hooks/useDbEpoch';
@@ -20,6 +20,10 @@ import { PageFrame, PageHeader, PageContent, PageToolbar, headerIconButtonClass,
 import { OrdenTopToggle, type OrdenTop } from '../components/Common/OrdenTop';
 import { MetricasHotel } from '../components/Hotel/MetricasHotel';
 import { HeaderTabs, HeaderTab } from '../components/Common/PageHeader';
+import { MetricasReservasMesas } from '../components/Metricas/MetricasReservasMesas';
+import { GraficoEvolucion } from '../components/Metricas/GraficoEvolucion';
+import { calcularVenta } from '../lib/ventaConMovimientos';
+import { money, variacion } from '../lib/metricasUtil';
 
 type DatesRange = [Date | null, Date | null];
 
@@ -33,11 +37,24 @@ const esItemSinValor = (item: any) => !!item.anulado || (!Number(item.precio || 
 type TopItemPoint = { nombre: string; cantidad: number; total: number; margen?: number | null };
 type CategoryPoint = { nombre: string; monto: number };
 type WeekdayPoint = { dia: string; promedio: number; total: number };
-type CardMetric = { label: string; description: string; value: string; delta?: string; positive?: boolean; icon: React.ReactNode };
+// delta: variación en % (null = sin periodo anterior con qué comparar). malaSiSube: más es peor (anuladas).
+type CardMetric = { label: string; description: string; value: string; delta: number | null; malaSiSube?: boolean; icon: React.ReactNode };
 
 // Un solo acento (azul) para todo lo que se grafica; las tarjetas van neutras y
 // el color semántico (verde/rojo) queda solo para subió/bajó.
 const CHIP_TARJETA = 'bg-muted text-muted-foreground';
+
+// Variación contra el periodo anterior: verde si mejora, rojo si empeora, neutro si no cambia o no hay base.
+function BadgeVariacion({ delta, malaSiSube }: { delta: number | null; malaSiSube?: boolean }) {
+  if (delta == null) return <Badge variant="secondary" className="w-fit t-dato bg-muted text-muted-foreground">Sin periodo anterior</Badge>;
+  if (Math.abs(delta) < 0.05) return <Badge variant="secondary" className="w-fit t-dato bg-muted text-muted-foreground">Sin cambio</Badge>;
+  const bueno = malaSiSube ? delta < 0 : delta > 0;
+  return (
+    <Badge variant="secondary" className={cn("w-fit t-dato", bueno ? "bg-success-soft text-success-foreground" : "bg-destructive-soft text-destructive")}>
+      {delta > 0 ? '↑' : '↓'} {Math.abs(delta).toFixed(1)}%
+    </Badge>
+  );
+}
 
 // Posición en un ranking: el primero va en oscuro, el resto en neutro.
 function RankBadge({ n }: { n: number }) {
@@ -47,10 +64,6 @@ function RankBadge({ n }: { n: number }) {
       #{n}
     </span>
   );
-}
-
-function money(value: number) {
- return`$${value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
 function startOfDay(date: Date) {
@@ -81,23 +94,13 @@ function getItemCost(item: any): number | null {
  return typeof candidate ==='number'&& Number.isFinite(candidate) ? candidate : null;
 }
 
-function statDelta(current: number, previous: number, prefix ='') {
- if (previous === 0) {
- if (current === 0) return`${prefix}0%`;
- return`${prefix}+100%`;
- }
- const pct = ((current - previous) / previous) * 100;
- const sign = pct >= 0 ?'+':'';
- return`${prefix}${sign}${pct.toFixed(1)}%`;
-}
-
 const salesChartConfig = {
  monto: { label:'Ventas ($)', color:'var(--info)'},
  anterior: { label:'Periodo anterior ($)', color:'var(--muted-foreground)'},
 } satisfies ChartConfig;
 
 const ordersChartConfig = {
- ordenes: { label:'Órdenes', color:'var(--info)'},
+ ventas: { label:'Ventas ($)', color:'var(--info)'},
 } satisfies ChartConfig;
 
 const weekdayChartConfig = {
@@ -107,7 +110,7 @@ const weekdayChartConfig = {
 export default function MetricasV2() {
   // Las secciones de Mesas son de PC: en celular se navega con la barra inferior.
   // Métricas de todo el sistema: Restaurante (comandas, RxDB) y Hotel (reservas, extras y ventas, desde Supabase).
-  const [vista, setVista] = useState<'restaurante' | 'hotel'>('restaurante');
+  const [vista, setVista] = useState<'restaurante' | 'reservas' | 'hotel'>('restaurante');
  // Categorías elegidas para filtrar las métricas (vacío = todas).
  const [catFiltro, setCatFiltro] = useState<string[]>([]);
  const [catOpen, setCatOpen] = useState(false);
@@ -153,9 +156,12 @@ export default function MetricasV2() {
  subs.push(sub);
  };
 
+ // Comandas e ítems (lo pesado) solo hacen falta en la vista de Restaurante.
+ if (vista === 'restaurante') {
  watch(rxDb.comandas, setComandas);
- watch(rxDb.ventas, setVentas);
  watch(rxDb.comanda_items, setComandaItems);
+ }
+ watch(rxDb.ventas, setVentas);
  watch(rxDb.menu_items, setMenuItems);
  watch(rxDb.categorias, setCategorias);
  })().catch((err) => console.error('Error cargando RxDB en métricas V2:', err));
@@ -164,7 +170,7 @@ export default function MetricasV2() {
  alive = false;
  subs.forEach((sub) => sub.unsubscribe());
  };
- }, [dbEpoch]);
+ }, [dbEpoch, vista]);
 
  const datesLimit = useMemo(() => {
  const today = new Date();
@@ -189,11 +195,18 @@ export default function MetricasV2() {
  }, [periodo, customRange]);
 
  const previousLimit = useMemo(() => {
+ // «Este mes» se compara con el mes anterior hasta el mismo día, no con los N días previos.
+ if (periodo === 'mes') {
+ const hoy = new Date();
+ const inicioPrev = new Date(hoy.getFullYear(), hoy.getMonth() - 1, 1);
+ const diasPrev = new Date(hoy.getFullYear(), hoy.getMonth(), 0).getDate();
+ return { inicio: startOfDay(inicioPrev), fin: endOfDay(new Date(inicioPrev.getFullYear(), inicioPrev.getMonth(), Math.min(hoy.getDate(), diasPrev))) };
+ }
  const span = daysBetween(datesLimit.inicio, datesLimit.fin);
  const prevFin = shiftDays(datesLimit.inicio, -1);
  const prevInicio = startOfDay(shiftDays(prevFin, -(span - 1)));
  return { inicio: prevInicio, fin: endOfDay(prevFin) };
- }, [datesLimit]);
+ }, [datesLimit, periodo]);
 
  // Los cobros reales viven en ventas[].movimientos (tipo 'pago'), no en la
  // colección `pagos` — esa quedó obsoleta cuando Centro de Ventas v2
@@ -204,10 +217,17 @@ export default function MetricasV2() {
  const pagosBase = useMemo(() => {
  const flat: Array<{ comanda_id: string; monto: number; fecha: string; created_at: string }> = [];
  ventas.forEach((v) => {
- if (!v.comanda_id) return;
- (v.movimientos || []).forEach((m: any) => {
- if (m.tipo !=='pago'|| m.anulado) return;
- flat.push({ comanda_id: v.comanda_id, monto: Number(m.monto || 0), fecha: m.fecha, created_at: m.fecha });
+ // Las ventas de reservas de hotel se miden en la pestaña Hotel.
+ if (!v.comanda_id || v.origen === 'reserva_hotel') return;
+ const calc = calcularVenta(v);
+ // Una venta anulada no es ingreso (misma regla que en Hotel).
+ if (calc.anulado) return;
+ calc.movimientos.forEach((m: any) => {
+ if (m.anulado) return;
+ // Los reembolsos restan, con la fecha en que se devolvió el dinero.
+ const signo = m.tipo === 'pago' ? 1 : m.tipo === 'reembolso' ? -1 : 0;
+ if (!signo) return;
+ flat.push({ comanda_id: v.comanda_id, monto: signo * Number(m.monto || 0), fecha: m.fecha, created_at: m.fecha });
  });
  });
  return flat;
@@ -263,19 +283,15 @@ export default function MetricasV2() {
  const activeCompletadas = useMemo(() => activeComandas.filter((c) => (c.estado ==='cerrado'|| c.estado ==='facturado') && (!filtrando || montoFiltrado.has(c.id))), [activeComandas, filtrando, montoFiltrado]);
  const previousCompletadas = useMemo(() => previousComandas.filter((c) => (c.estado ==='cerrado'|| c.estado ==='facturado') && (!filtrando || montoFiltrado.has(c.id))), [previousComandas, filtrando, montoFiltrado]);
 
- const activeAnuladas = useMemo(() => activeComandas.filter((c) => c.estado ==='anulada'), [activeComandas]);
- const previousAnuladas = useMemo(() => previousComandas.filter((c) => c.estado ==='anulada'), [previousComandas]);
-
- const currentPaidMap = useMemo(() => {
- const map = new Map<string, number>();
- pagos.forEach((p) => {
- const paymentDate = p.fecha ? new Date(p.fecha) : new Date(p.created_at || Date.now());
- if (paymentDate >= datesLimit.inicio && paymentDate <= datesLimit.fin) {
- map.set(p.comanda_id, (map.get(p.comanda_id) || 0) + Number(p.monto || 0));
- }
- });
- return map;
- }, [pagos, datesLimit]);
+ // Con filtro de categoría, solo cuentan las anuladas que llevaban algo de esas categorías.
+ const comandasConCategoria = useMemo(() => {
+ const set = new Set<string>();
+ if (!filtrando) return set;
+ comandaItems.forEach((item) => { if (catSet.has(categoriaDeItem.get(item.item_id) || '')) set.add(item.comanda_id); });
+ return set;
+ }, [filtrando, comandaItems, catSet, categoriaDeItem]);
+ const activeAnuladas = useMemo(() => activeComandas.filter((c) => c.estado ==='anulada' && (!filtrando || comandasConCategoria.has(c.id))), [activeComandas, filtrando, comandasConCategoria]);
+ const previousAnuladas = useMemo(() => previousComandas.filter((c) => c.estado ==='anulada' && (!filtrando || comandasConCategoria.has(c.id))), [previousComandas, filtrando, comandasConCategoria]);
 
  // Suman directo de `pagos` (todos los movimientos de pago, con o sin
  // comanda_id) — no desde currentPaidMap/previousPaidMap, que agrupan por
@@ -295,30 +311,35 @@ export default function MetricasV2() {
  }, 0);
  }, [pagos, previousLimit]);
 
- const ticketActual = activeCompletadas.length > 0 ? ventasActuales / activeCompletadas.length : 0;
- const ticketAnterior = previousCompletadas.length > 0 ? ventasAnteriores / previousCompletadas.length : 0;
+ // Ticket promedio: lo cobrado entre las órdenes que recibieron un cobro en el periodo. Así numerador y denominador
+ // usan la misma fecha (la del pago) y las órdenes a crédito aún sin cobrar no lo diluyen.
+ const ordenesCobradas = useCallback((rango: { inicio: Date; fin: Date }) => {
+ const porOrden = new Map<string, number>();
+ pagos.forEach((p) => {
+ const d = new Date(p.fecha);
+ if (d >= rango.inicio && d <= rango.fin) porOrden.set(p.comanda_id, (porOrden.get(p.comanda_id) || 0) + Number(p.monto || 0));
+ });
+ return [...porOrden.values()].filter((v) => v > 0.005).length;
+ }, [pagos]);
+ const cobradasActual = useMemo(() => ordenesCobradas(datesLimit), [ordenesCobradas, datesLimit]);
+ const cobradasAnterior = useMemo(() => ordenesCobradas(previousLimit), [ordenesCobradas, previousLimit]);
+ const ticketActual = cobradasActual > 0 ? ventasActuales / cobradasActual : 0;
+ const ticketAnterior = cobradasAnterior > 0 ? ventasAnteriores / cobradasAnterior : 0;
 
+ // Ventas por hora del cobro (misma base que la evolución de ventas): dinero cobrado y órdenes cobradas en esa hora.
  const ventasPorHora = useMemo<HourPoint[]>(() => {
- const buckets = new Map<number, { ordenes: number; ventas: number }>();
- for (let h = 0; h < 24; h += 1) buckets.set(h, { ordenes: 0, ventas: 0 });
-
- activeCompletadas.forEach((c) => {
- const hour = new Date(c.created_at).getHours();
- const current = buckets.get(hour) || { ordenes: 0, ventas: 0 };
- buckets.set(hour, {
- ordenes: current.ordenes + 1,
- ventas: current.ventas + (currentPaidMap.get(c.id) || 0),
+ const buckets = Array.from({ length: 24 }, () => ({ ordenes: new Set<string>(), ventas: 0 }));
+ pagos.forEach((p) => {
+ const d = new Date(p.fecha);
+ if (d < datesLimit.inicio || d > datesLimit.fin) return;
+ const b = buckets[d.getHours()];
+ b.ventas += Number(p.monto || 0);
+ b.ordenes.add(p.comanda_id);
  });
- });
+ return buckets.map((b, h) => ({ hora: `${String(h).padStart(2,'0')}:00`, ordenes: b.ordenes.size, ventas: b.ventas }));
+ }, [pagos, datesLimit]);
 
- return Array.from(buckets.entries()).map(([hora, data]) => ({
- hora:`${String(hora).padStart(2,'0')}:00`,
- ordenes: data.ordenes,
- ventas: data.ventas,
- }));
- }, [activeCompletadas, currentPaidMap]);
-
- const topHoras = useMemo(() => [...ventasPorHora].sort((a, b) => b.ordenes - a.ordenes).slice(0, 5), [ventasPorHora]);
+ const topHoras = useMemo(() => [...ventasPorHora].sort((a, b) => b.ventas - a.ventas).slice(0, 5), [ventasPorHora]);
 
  const topProductos = useMemo<TopItemPoint[]>(() => {
  const counts = new Map<string, { qty: number; total: number; margin: number | null }>();
@@ -375,16 +396,11 @@ comandaItems.forEach((item) => {
  .map(([nombre, monto]) => ({ nombre, monto }))
  .sort((a, b) => b.monto - a.monto);
 
- const leading = sorted.slice(0, 9);
- const leadingSum = leading.reduce((sum, item) => sum + item.monto, 0);
- const remainder = Math.max(0, ventasActuales - leadingSum);
-
- if (remainder > 0) {
- return [...leading, { nombre:'Otros', monto: remainder }];
- }
-
- return leading.length > 0 ? leading : sorted;
- }, [activeCompletadas, comandaItems, categorias, menuItems, ventasActuales, itemCuenta]);
+ // Lo que no entra en el top 9 se agrupa; no se mezcla con cobros sin productos (propinas, cargos, otros periodos).
+ if (sorted.length <= 10) return sorted;
+ const resto = sorted.slice(9).reduce((sum, item) => sum + item.monto, 0);
+ return [...sorted.slice(0, 9), { nombre:'Otras categorías', monto: resto }];
+ }, [activeCompletadas, comandaItems, categorias, menuItems, itemCuenta]);
 
  // Con un solo día en rango (periodo "Hoy" o un rango personalizado de un
  // día), agrupar por día deja un único punto y el área no se puede trazar.
@@ -439,84 +455,80 @@ comandaItems.forEach((item) => {
  const topOrdenado = useMemo(() => [...topProductos].sort(ordenarTop), [topProductos, ordenarTop]);
  const topProductsByQty = useMemo<TopItemPoint[]>(() => {
  const sorted = topOrdenado;
- const leading = sorted.slice(0, 9);
- const leadingSum = leading.reduce((sum, item) => sum + item.total, 0);
- const remainder = Math.max(0, ventasActuales - leadingSum);
- const unidadesRestantes = sorted.slice(9).reduce((sum, item) => sum + item.cantidad, 0);
-
- if (remainder > 0) {
- return [...leading, { nombre:'Otros', cantidad: unidadesRestantes, total: remainder, margen: null }];
- }
-
- return leading.length > 0 ? leading : sorted;
- }, [topOrdenado, ventasActuales]);
+ if (sorted.length <= 10) return sorted;
+ const resto = sorted.slice(9);
+ return [...sorted.slice(0, 9), {
+ nombre:'Otros productos',
+ cantidad: resto.reduce((sum, item) => sum + item.cantidad, 0),
+ total: resto.reduce((sum, item) => sum + item.total, 0),
+ margen: null,
+ }];
+ }, [topOrdenado]);
 
  const [topCompletoOpen, setTopCompletoOpen] = useState(false);
  const sinProductos = ventasActuales - topProductos.reduce((sum, item) => sum + item.total, 0);
 
+ // Promedio por día de la semana: lo cobrado ese día de la semana entre todas las veces que ese día cayó en el rango
+ // (hasta hoy), incluidos los días sin ventas.
  const ventasPorDiaSemana = useMemo<WeekdayPoint[]>(() => {
- const map = new Map<number, { total: number; days: Set<string> }>();
- for (let i = 0; i < 7; i += 1) map.set(i, { total: 0, days: new Set<string>() });
-
+ const totales = new Array(7).fill(0) as number[];
  pagos.forEach((p) => {
- const paymentDate = p.fecha ? new Date(p.fecha) : new Date(p.created_at || Date.now());
- if (paymentDate < datesLimit.inicio || paymentDate > datesLimit.fin) return;
- const weekday = paymentDate.getDay(); // 0=Dom, 6=Sáb
- const bucket = map.get(weekday) || { total: 0, days: new Set<string>() };
- const key = fechaLocal(paymentDate);
- bucket.total += Number(p.monto || 0);
- bucket.days.add(key);
- map.set(weekday, bucket);
+ const d = new Date(p.fecha);
+ if (d < datesLimit.inicio || d > datesLimit.fin) return;
+ totales[d.getDay()] += Number(p.monto || 0);
  });
-
- return [1, 2, 3, 4, 5, 6, 0].map((weekday) => {
- const bucket = map.get(weekday)!;
- const countDays = Math.max(1, bucket.days.size);
+ const ocurrencias = new Array(7).fill(0) as number[];
+ const tope = Math.min(datesLimit.fin.getTime(), endOfDay(new Date()).getTime());
+ for (let d = new Date(datesLimit.inicio); d.getTime() <= tope; d = shiftDays(d, 1)) ocurrencias[d.getDay()] += 1;
  const labels = ['Lun','Mar','Mié','Jue','Vie','Sáb','Dom'];
- return {
- dia: labels[(weekday + 6) % 7],
- promedio: bucket.total / countDays,
- total: bucket.total,
- };
- });
+ return [1, 2, 3, 4, 5, 6, 0].map((weekday, i) => ({
+ dia: labels[i],
+ promedio: totales[weekday] / Math.max(1, ocurrencias[weekday]),
+ total: totales[weekday],
+ }));
  }, [datesLimit, pagos]);
 
- const diaMasRentable = useMemo(() => {
- return ventasPorDiaSemana.reduce((best, current) => (current.promedio > best.promedio ? current : best), ventasPorDiaSemana[0] || { dia:'N/D', promedio: 0, total: 0 });
+ const diaMasFuerte = useMemo(() => {
+ const mejor = ventasPorDiaSemana.reduce((best, current) => (current.promedio > best.promedio ? current : best), ventasPorDiaSemana[0]);
+ return mejor && mejor.promedio > 0 ? mejor : { dia:'N/D', promedio: 0, total: 0 };
  }, [ventasPorDiaSemana]);
 
- // Clientes por lo cobrado en el periodo, desde las ventas (cada venta guarda su cliente). Antes se cruzaban comandas por nombre y
- // las visitas eran de todo el tiempo mientras el gasto era solo del periodo: salían clientes con visitas y $0.
  const clientesFidelizacion = useMemo(() => {
  const porCliente = new Map<string, { nombre: string; visitas: number; gasto: number }>();
  ventas.forEach((v) => {
- if (!v.comanda_id || !(v.cliente_id || v.cliente_nombre)) return;
+ if (!v.comanda_id || v.origen === 'reserva_hotel' || !(v.cliente_id || v.cliente_nombre)) return;
+ if (calcularVenta(v).anulado) return;
  let cobrado = 0;
  (v.movimientos || []).forEach((m: any) => {
- if (m.tipo !== 'pago' || m.anulado) return;
+ if (m.anulado || (m.tipo !== 'pago' && m.tipo !== 'reembolso')) return;
  const t = new Date(m.fecha);
- if (t >= datesLimit.inicio && t <= datesLimit.fin) cobrado += Number(m.monto || 0);
+ if (t >= datesLimit.inicio && t <= datesLimit.fin) cobrado += (m.tipo === 'pago' ? 1 : -1) * Number(m.monto || 0);
  });
  if (cobrado <= 0) return;
- const clave = v.cliente_id || v.cliente_nombre;
+ // Sin id, el mismo nombre (sin importar mayúsculas ni espacios) es el mismo cliente.
+ const clave = v.cliente_id ? `id:${v.cliente_id}` : `n:${String(v.cliente_nombre).trim().toLowerCase()}`;
  const actual = porCliente.get(clave) ?? { nombre: v.cliente_nombre || clientes.find((c: any) => c.id === v.cliente_id)?.nombre || 'Cliente', visitas: 0, gasto: 0 };
  actual.visitas += 1;
  actual.gasto += cobrado;
  porCliente.set(clave, actual);
  });
- return [...porCliente.values()].sort((x, y) => y.gasto - x.gasto);
+ return [...porCliente.entries()].map(([clave, c]) => ({ clave, ...c })).sort((x, y) => y.gasto - x.gasto);
  }, [ventas, clientes, datesLimit]);
 
+ // Recurrentes: clientes con 2 o más ventas cobradas en el periodo.
+ const clientesRecurrentes = clientesFidelizacion.filter((c) => c.visitas >= 2).length;
+ const gastoPorCliente = clientesFidelizacion.length > 0 ? clientesFidelizacion.reduce((a, c) => a + c.gasto, 0) / clientesFidelizacion.length : 0;
+
  const baseMetricCards: CardMetric[] = [
- { label:'Ventas totales', description:'Facturación acumulada en el periodo.', value: money(ventasActuales), delta: statDelta(ventasActuales, ventasAnteriores), positive: ventasActuales >= ventasAnteriores, icon: <Coin size={20} weight="fill"/> },
- { label:'Ticket promedio', description:'Promedio por orden completada.', value: money(ticketActual), delta: statDelta(ticketActual, ticketAnterior), positive: ticketActual >= ticketAnterior, icon: <Tag size={20} weight="fill"/> },
- { label:'Órdenes completadas', description:'Órdenes cerradas o facturadas.', value: String(activeCompletadas.length), delta: statDelta(activeCompletadas.length, previousCompletadas.length), positive: activeCompletadas.length >= previousCompletadas.length, icon: <Receipt size={20} weight="fill"/> },
- { label:'Órdenes anuladas', description:'Órdenes canceladas dentro del periodo.', value: String(activeAnuladas.length), delta: statDelta(activeAnuladas.length, previousAnuladas.length), positive: activeAnuladas.length <= previousAnuladas.length, icon: <Warning size={20} weight="fill"/> },
+ { label:'Ventas totales', description:'Cobrado en el periodo (sin anuladas, menos reembolsos).', value: money(ventasActuales), delta: variacion(ventasActuales, ventasAnteriores), icon: <Coin size={20} weight="fill"/> },
+ { label:'Ticket promedio', description:'Cobrado por orden con cobro en el periodo.', value: money(ticketActual), delta: variacion(ticketActual, ticketAnterior), icon: <Tag size={20} weight="fill"/> },
+ { label:'Órdenes completadas', description:'Órdenes cerradas o facturadas.', value: String(activeCompletadas.length), delta: variacion(activeCompletadas.length, previousCompletadas.length), icon: <Receipt size={20} weight="fill"/> },
+ { label:'Órdenes anuladas', description:'Órdenes canceladas dentro del periodo.', value: String(activeAnuladas.length), delta: variacion(activeAnuladas.length, previousAnuladas.length), malaSiSube: true, icon: <Warning size={20} weight="fill"/> },
  ];
 
  const etiquetaPeriodo = periodo === 'hoy' ? 'Hoy' : periodo === '7d' ? 'Últimos 7 días' : periodo === '30d' ? 'Últimos 30 días' : periodo === 'mes' ? 'Este mes'
  : customRange[0] ? `${dayjs(customRange[0]).format('DD/MM')}${customRange[1] ? ` - ${dayjs(customRange[1]).format('DD/MM')}` : ''}` : 'Rango personalizado';
- const peakHour = topHoras[0]?.hora ||'N/D';
+ const peakHour = topHoras[0]?.ventas > 0 ? topHoras[0].hora : 'N/D';
  const peakOrders = topHoras[0]?.ordenes || 0;
  const peakSales = topHoras[0]?.ventas || 0;
 
@@ -566,9 +578,21 @@ comandaItems.forEach((item) => {
  const tabsVista = (
  <HeaderTabs label="Origen de las métricas">
  <HeaderTab activa={vista === 'restaurante'} icono={ForkKnife} onClick={() => setVista('restaurante')}>Restaurante</HeaderTab>
+ <HeaderTab activa={vista === 'reservas'} icono={CalendarCheck} onClick={() => setVista('reservas')}>Reservas de mesas</HeaderTab>
  <HeaderTab activa={vista === 'hotel'} icono={Bed} onClick={() => setVista('hotel')}>Hotel</HeaderTab>
  </HeaderTabs>
  );
+
+ if (vista === 'reservas') {
+ return (
+ <PageFrame>
+ <PageHeader title="Métricas" tabs={tabsVista} subtitle="Reservas de mesas · proyección" />
+ <PageContent>
+ <MetricasReservasMesas />
+ </PageContent>
+ </PageFrame>
+ );
+ }
 
  if (vista === 'hotel') {
  return (
@@ -662,64 +686,23 @@ comandaItems.forEach((item) => {
  </div>
  </div>
 
- {card.delta && (
- <Badge variant="secondary" className={cn("w-fit t-dato",
- card.positive ?"bg-success-soft text-success-foreground":"bg-destructive-soft text-destructive")}>
- {card.positive ?'↑':'↓'} {card.delta.replace(/^[+-]/,'')}
- </Badge>
- )}
+ <BadgeVariacion delta={card.delta} malaSiSube={card.malaSiSube} />
  </CardContent>
  </Card>
  ))}
  </div>
 
- {/* Evolución de ventas.
- Envuelta en un div: un Card (flex flex-col + overflow-hidden) como hijo
- DIRECTO del <main> (también flex-col) colapsa a la altura del header en
- Chromium — es un caso conocido de flex-col anidado sin básis de altura
- explícita. Todas las demás cards de esta página escapan al bug porque
- están dentro de un grid intermedio; replicamos ese mismo aislamiento
- aquí con un div en vez de meterla en un grid de 1 columna. */}
+ {/* Evolución de ventas. Envuelta en un div: un Card como hijo directo del <main> (flex-col) colapsa en Chromium. */}
  <div>
- <Card>
- <CardHeader>
- <div className="flex items-start justify-between gap-3">
- <div className="flex flex-col gap-0.5">
- <h3 className="font-redonda t-titulo text-foreground">Evolución de ventas</h3>
- <p className="t-meta text-muted-foreground">Facturación dentro del periodo seleccionado.</p>
- </div>
- <button type="button" aria-pressed={compararAnterior} onClick={() => setCompararAnterior(v => !v)}
- className={cn("h-8 pointer-coarse:h-11 px-3 rounded-full border t-dato whitespace-nowrap cursor-pointer transition-colors shrink-0",
- compararAnterior ? "bg-muted text-foreground border-border" : "bg-card text-muted-foreground border-border hover:text-foreground")}>
- {compararAnterior ? 'Comparando con periodo anterior' : 'Comparar con periodo anterior'}
- </button>
- </div>
- </CardHeader>
- <CardContent>
- {ventasActuales === 0 ? (
- <div className="h-[230px] w-full flex items-center justify-center t-meta text-muted-foreground">
- Sin ventas registradas en el periodo.
- </div>
- ) : (
- <ChartContainer config={salesChartConfig} className="h-[230px] w-full">
- <AreaChart data={chartData}>
- <CartesianGrid vertical={false} />
- <XAxis dataKey="fecha" tickLine={false} axisLine={false} tickMargin={8} />
- <ChartTooltip content={<ChartTooltipContent formatter={(value, name) => (
- <div className="flex w-full items-center justify-between gap-4">
- <span className="text-muted-foreground">{name === 'anterior' ? 'Periodo anterior' : 'Este periodo'}</span>
- <span className="font-mono font-bold text-foreground tabular-nums">{money(Number(value))}</span>
- </div>
- )} />} />
- {compararAnterior && (
- <Area dataKey="anterior" type="monotone" fill="none" stroke="var(--color-anterior)" strokeWidth={2} strokeDasharray="5 4" dot={false} />
- )}
- <Area dataKey="monto" type="monotone" fill="var(--color-monto)" fillOpacity={0.2} stroke="var(--color-monto)" strokeWidth={2} />
- </AreaChart>
- </ChartContainer>
- )}
- </CardContent>
- </Card>
+ <GraficoEvolucion
+ titulo="Evolución de ventas"
+ descripcion="Cobrado dentro del periodo seleccionado, por fecha de pago."
+ data={chartData}
+ config={salesChartConfig}
+ comparar={compararAnterior}
+ onToggleComparar={() => setCompararAnterior(v => !v)}
+ vacio={ventasActuales === 0 ? 'Sin ventas registradas en el periodo.' : null}
+ />
  </div>
 
  <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -727,15 +710,20 @@ comandaItems.forEach((item) => {
  <Card>
  <CardHeader>
  <h3 className="font-redonda t-titulo text-foreground">Ventas por hora y horas pico</h3>
- <p className="t-meta text-muted-foreground">La franja con más pedidos del día marca la hora pico operativa.</p>
+ <p className="t-meta text-muted-foreground">Dinero cobrado en cada hora; la franja que más cobra marca la hora pico.</p>
  </CardHeader>
  <CardContent className="flex flex-col gap-3">
  <ChartContainer config={ordersChartConfig} className="h-[230px] w-full">
  <BarChart data={ventasPorHora}>
  <CartesianGrid vertical={false} />
  <XAxis dataKey="hora" tickLine={false} axisLine={false} tickMargin={8} interval={2} />
- <ChartTooltip content={<ChartTooltipContent />} />
- <Bar dataKey="ordenes" fill="var(--color-ordenes)" radius={4}>
+ <ChartTooltip content={<ChartTooltipContent formatter={(value, _n, item) => (
+ <div className="flex w-full items-center justify-between gap-4">
+ <span className="text-muted-foreground">{(item?.payload as HourPoint | undefined)?.ordenes ?? 0} órdenes</span>
+ <span className="font-mono font-bold text-foreground tabular-nums">{money(Number(value))}</span>
+ </div>
+ )} />} />
+ <Bar dataKey="ventas" fill="var(--color-ventas)" radius={4}>
  {ventasPorHora.map((d: any) => <Cell key={d.hora} fillOpacity={d.hora === peakHour ? 1 : 0.4} />)}
  </Bar>
  </BarChart>
@@ -750,8 +738,8 @@ comandaItems.forEach((item) => {
  {/* Rentabilidad por día */}
  <Card>
  <CardHeader>
- <h3 className="font-redonda t-titulo text-foreground">Rentabilidad promedio por día de semana</h3>
- <p className="t-meta text-muted-foreground">Usa ventas promedio por día para detectar el día más fuerte del periodo.</p>
+ <h3 className="font-redonda t-titulo text-foreground">Ventas promedio por día de semana</h3>
+ <p className="t-meta text-muted-foreground">Lo cobrado en promedio cada día de la semana (cuenta también los días sin ventas).</p>
  </CardHeader>
  <CardContent className="flex flex-col gap-3">
  <ChartContainer config={weekdayChartConfig} className="h-[230px] w-full">
@@ -760,12 +748,12 @@ comandaItems.forEach((item) => {
  <XAxis dataKey="dia" tickLine={false} axisLine={false} tickMargin={8} />
  <ChartTooltip content={<ChartTooltipContent formatter={(value) => money(Number(value))} />} />
  <Bar dataKey="promedio" fill="var(--color-promedio)" radius={4}>
- {ventasPorDiaSemana.map((d: any) => <Cell key={d.dia} fillOpacity={d.dia === diaMasRentable.dia ? 1 : 0.4} />)}
+ {ventasPorDiaSemana.map((d: any) => <Cell key={d.dia} fillOpacity={d.dia === diaMasFuerte.dia ? 1 : 0.4} />)}
  </Bar>
  </BarChart>
  </ChartContainer>
  <p className="t-cuerpo-fuerte text-foreground text-center">
- Día más rentable: {diaMasRentable.dia} - {money(diaMasRentable.promedio)}
+ Día más fuerte: {diaMasFuerte.dia} - {money(diaMasFuerte.promedio)}
  </p>
  </CardContent>
  </Card>
@@ -796,7 +784,7 @@ comandaItems.forEach((item) => {
  <RankBadge n={index + 1} />
  <div className="min-w-0 flex-1">
  <p className="t-cuerpo-fuerte text-foreground truncate">{item.nombre}</p>
- <p className="t-meta text-muted-foreground">{porMonto ? `${item.cantidad} unidades` : money(item.total)}</p>
+ <p className="t-meta text-muted-foreground">{porMonto ? `${item.cantidad} unidades` : money(item.total)}{item.margen != null && ` · margen ${money(item.margen)}`}</p>
  </div>
  </div>
  <div className="flex flex-col items-end shrink-0">
@@ -828,7 +816,7 @@ comandaItems.forEach((item) => {
  <RankBadge n={index + 1} />
  <div className="min-w-0 flex-1">
  <p className="t-cuerpo-fuerte text-foreground truncate">{item.nombre}</p>
- <p className="t-meta text-muted-foreground">{item.cantidad} unidades</p>
+ <p className="t-meta text-muted-foreground">{item.cantidad} unidades{item.margen != null && ` · margen ${money(item.margen)}`}</p>
  </div>
  </div>
  <div className="flex flex-col items-end shrink-0">
@@ -895,7 +883,7 @@ comandaItems.forEach((item) => {
  <CardContent className="flex flex-col gap-2.5">
  {clientesFidelizacion.length === 0 && <p className="t-meta text-muted-foreground py-6 text-center">Sin ventas con cliente en el periodo.</p>}
  {clientesFidelizacion.slice(0, 5).map((client, index) => (
- <div key={client.nombre} className="p-3 rounded-2xl border border-border bg-card flex items-center justify-between gap-3">
+ <div key={client.clave} className="p-3 rounded-2xl border border-border bg-card flex items-center justify-between gap-3">
  <div className="flex items-center gap-2.5 min-w-0 flex-1">
  <RankBadge n={index + 1} />
  <div className="min-w-0 flex-1">
@@ -913,7 +901,7 @@ comandaItems.forEach((item) => {
  <Card>
  <CardHeader>
  <h3 className="font-redonda t-titulo text-foreground">Resumen de fidelización</h3>
- <p className="t-meta text-muted-foreground">Clientes, recurrencia y consumo promedio.</p>
+ <p className="t-meta text-muted-foreground">Clientes con consumo, recurrencia y cobrado por cliente.</p>
  </CardHeader>
  <CardContent className="flex flex-col gap-3">
  <div className="flex items-center justify-between">
@@ -925,8 +913,12 @@ comandaItems.forEach((item) => {
  <span className="t-cuerpo-fuerte text-foreground">{clientesFidelizacion.length}</span>
  </div>
  <div className="flex items-center justify-between">
- <span className="t-cuerpo-fuerte text-foreground">Ticket promedio</span>
- <span className="t-cuerpo-fuerte text-foreground">{money(ticketActual)}</span>
+ <span className="t-cuerpo-fuerte text-foreground">Clientes recurrentes (2 o más ventas)</span>
+ <span className="t-cuerpo-fuerte text-foreground">{clientesRecurrentes}{clientesFidelizacion.length > 0 && ` · ${((clientesRecurrentes / clientesFidelizacion.length) * 100).toFixed(0)}%`}</span>
+ </div>
+ <div className="flex items-center justify-between">
+ <span className="t-cuerpo-fuerte text-foreground">Cobrado por cliente</span>
+ <span className="t-cuerpo-fuerte text-foreground">{money(gastoPorCliente)}</span>
  </div>
  </CardContent>
  </Card>
