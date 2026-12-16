@@ -286,12 +286,13 @@ export function SidebarReservaDetail({ reservaId, onClose: onCloseSidebar }: Sid
  // la reserva (cuándo, quién y cuántos) para que cocina lo prepare a tiempo.
  const itemsCocina = comandaItems.filter((it: any) => !it.anulado);
  const nombreCocina = numeroReserva ? `Reserva #${numeroReserva}` : 'Reserva';
- const infoCocina = `Cliente: ${reserva.nombre}\nReserva: ${reserva.fecha} ${reserva.hora}\nPersonas: ${reserva.personas}${zonaNombre ? `\nZona: ${zonaNombre}` : ''}\n`;
+ const cuandoReserva = { fecha: reserva.fecha, hora: reserva.hora };
+ const infoCocina = `Cliente: ${reserva.nombre}\nPersonas: ${reserva.personas}${zonaNombre ? `\nZona: ${zonaNombre}` : ''}\n`;
  const kitchenContent = comanda && itemsCocina.length > 0
- ? generarComandaCocina(comanda, itemsCocina as any, nombreCocina, false, undefined, false, undefined, infoCocina, reserva.nota)
+ ? generarComandaCocina(comanda, itemsCocina as any, nombreCocina, false, undefined, false, undefined, infoCocina, reserva.nota, cuandoReserva)
  : undefined;
  const handleConfirmPrintKitchen = () => {
- imprimirConAviso(() => queueKitchenPrint({ comanda, items: itemsCocina as any, mesaNombre: nombreCocina, infoExtra: infoCocina, notaFinal: reserva.nota }), 'Comanda de cocina');
+ imprimirConAviso(() => queueKitchenPrint({ comanda, items: itemsCocina as any, mesaNombre: nombreCocina, infoExtra: infoCocina, notaFinal: reserva.nota, cuandoReserva }), 'Comanda de cocina');
  };
 
  const handleDescargarImagen = async () => {

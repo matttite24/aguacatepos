@@ -499,9 +499,11 @@ export async function queueKitchenPrint(params: {
   infoExtra?: string;
   /** Nota impresa al final de la comanda (nota de la reserva). */
   notaFinal?: string;
+  /** Fecha y hora de la reserva: salen grandes y reemplazan la fecha de creación. */
+  cuandoReserva?: { fecha: string; hora: string };
 }) {
-  const { comanda, items, mesaNombre, esAdicional = false, habitacionNombre, itemsAnulados = [], infoExtra, notaFinal } = params;
-  const rawText = generarComandaCocina(comanda, items as any, mesaNombre, esAdicional, habitacionNombre, true, itemsAnulados as any, infoExtra, notaFinal);
+  const { comanda, items, mesaNombre, esAdicional = false, habitacionNombre, itemsAnulados = [], infoExtra, notaFinal, cuandoReserva } = params;
+  const rawText = generarComandaCocina(comanda, items as any, mesaNombre, esAdicional, habitacionNombre, true, itemsAnulados as any, infoExtra, notaFinal, cuandoReserva);
   return enqueueJob({
       kind: 'kitchen',
       title: `Cocina - ${mesaNombre}`,

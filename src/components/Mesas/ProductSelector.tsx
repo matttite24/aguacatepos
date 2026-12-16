@@ -1,4 +1,5 @@
 import { crearEstabilizador } from '../../lib/estabilizarDocs';
+import { coincideBusqueda } from '@/lib/busquedaTexto';
 import { useState, useMemo, useEffect, useCallback, memo } from'react';
 import { createPortal } from 'react-dom';
 import { ArrowLeft, MagnifyingGlass, X, Star, Plus, Minus, ForkKnife, Tag, CalendarStar } from'@phosphor-icons/react';
@@ -197,7 +198,7 @@ export function ProductSelector({ activeComanda, onBack, hideBackButton = false 
  if (!disponible(item)) return false;
 
  const matchesSearch = !searchQueryDebounced ||
- item.nombre.toLowerCase().includes(searchQueryDebounced.toLowerCase());
+ coincideBusqueda(item.nombre, searchQueryDebounced);
 
  // La búsqueda es global, en PC y en celular: la categoría elegida no debe
  // limitar los resultados (antes buscar dentro de una categoría parecía que

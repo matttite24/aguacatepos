@@ -116,7 +116,7 @@ export function AppLayoutV2() {
     setCheckoutView, setViewingComandaId, menuView, setMenuView,
     setSelectedMenuProductId,
     reservaView, setReservaView, setSelectedReservaId,
-    reservaProductosComandaId,
+    reservaProductosComandaId, setReservaProductosComandaId,
     selectedMesaEsHabitacion,
   } = useUI();
 
@@ -219,6 +219,17 @@ export function AppLayoutV2() {
     (async () => {
       if (!isMobile || mesaView !== 'productos' || !selectedMesaId) {
         if (alive) {
+      // Reserva de restaurante: el carrito sigue la comanda de la reserva que está recibiendo productos.
+      if (isMobile && reservaProductosComandaId) {
+        const rxDbRes = await initVerticalRxDb();
+        if (!alive) return;
+        subs.push(
+          rxDbRes.comandas.findOne(reservaProductosComandaId).$.subscribe((doc: any) => {
+            if (alive) setCartComanda(doc ? doc.toJSON() : null);
+          })
+        );
+        return;
+      }
           setCartComanda(null);
           setCartItems([]);
         }
@@ -253,7 +264,7 @@ export function AppLayoutV2() {
       alive = false;
       subs.forEach((s) => s.unsubscribe());
     };
-  }, [isMobile, mesaView, selectedMesaId, activeSubcomandaId]);
+  }, [isMobile, mesaView, selectedMesaId, activeSubcomandaId, reservaProductosComandaId]);
 
   useEffect(() => {
     let alive = true;
@@ -284,6 +295,15 @@ export function AppLayoutV2() {
     // tenga comanda ni ítems: ahí quedan los botones de Volver/Categorías/Buscar del selector, listos para recibir productos.
     if (!isMobile || mesaView !== 'productos' || !selectedMesa) return null;
     const esSub = !!cartComanda?.subcomanda_nombre;
+    if (isMobile && reservaProductosComandaId) {
+      const totalesRes = calcularTotalesComanda(cartItems, cartMenuItems, cartIvaPorcentaje, cartPreciosConIva);
+      return {
+        mesaNombre: cartComanda?.cliente ? `Reserva · ${cartComanda.cliente}` : 'Reserva',
+        itemCount: cartItems.reduce((acc, it) => acc + (it.cantidad || 0), 0),
+        total: totalesRes.total,
+        mantenerVacio: true,
+      };
+    }
     const totales = calcularTotalesComanda(cartItems, cartMenuItems, cartIvaPorcentaje, cartPreciosConIva);
     const itemCount = cartItems.reduce((acc, it) => acc + (it.cantidad || 0), 0);
     return {
@@ -292,7 +312,7 @@ export function AppLayoutV2() {
       total: totales.total,
       mantenerVacio: true,
     };
-  }, [isMobile, mesaView, cartComanda, cartItems, selectedMesa, cartMenuItems, cartIvaPorcentaje, cartPreciosConIva]);
+  }, [isMobile, mesaView, reservaProductosComandaId, cartComanda, cartItems, selectedMesa, cartMenuItems, cartIvaPorcentaje, cartPreciosConIva]);
 
   // Módulos sin permiso para el rol (Métricas, Ajustes): si se llega por URL, vuelve a Mesas.
   useEffect(() => {
@@ -471,7 +491,7 @@ export function AppLayoutV2() {
             syncing={syncing}
             onOpenSync={() => setSyncModalOpen(true)}
             cart={cartInfo}
-            onOpenCart={() => setMesaView('mapa')}
+            onOpenCart={() => (reservaProductosComandaId ? setReservaProductosComandaId(null) : setMesaView('mapa'))}
           />
         )}
       </div>

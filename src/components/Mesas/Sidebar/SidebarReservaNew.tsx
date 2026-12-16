@@ -1,5 +1,7 @@
 import { useState, useEffect } from'react';
-import { Minus, Plus, CalendarPlus } from'@phosphor-icons/react';
+import { Minus, Plus, CalendarPlus, UserGear, UserPlus } from'@phosphor-icons/react';
+import { ClienteFormModal } from'@/components/Clientes/ClienteFormModal';
+import { useRxClientes } from'@/hooks/useRxClientes';
 import { ReservaHeader } from'./ReservaHeader';
 import { showToast } from'@/lib/toast';
 import { useUI } from'../../../context/UIContext';
@@ -53,6 +55,11 @@ export function SidebarReservaNew({ onBack, onSuccess }: SidebarReservaNewProps)
  const [nombreError, setNombreError] = useState('');
 
  const [zonas, setZonas] = useState<any[]>([]);
+ const [fichaAbierta, setFichaAbierta] = useState(false);
+ const [fichaNueva, setFichaNueva] = useState(false);
+ const { clientes } = useRxClientes();
+ // La reserva solo guarda el nombre: la ficha se enlaza por nombre exacto (igual que el detalle).
+ const fichaCliente = clientes.find((c: any) => c.nombre.trim().toLowerCase() === nombre.trim().toLowerCase()) ?? null;
 
  useEffect(() => {
  let alive = true;
@@ -190,10 +197,10 @@ export function SidebarReservaNew({ onBack, onSuccess }: SidebarReservaNewProps)
 
  <main className="flex-1 overflow-y-auto p-4 flex flex-col gap-6">
  <section className="flex flex-col gap-3">
- <h4 className="t-etiqueta text-muted-foreground">Cliente</h4>
  <div className="flex flex-col gap-1.5">
  <Label className={etiqueta}>Nombre del cliente *</Label>
- <ClienteSelector
+ <div className="flex items-start gap-2">
+ <ClienteSelector className="flex-1 min-w-0"
  value={nombre}
  placeholder="Buscar cliente o escribir nombre"
  onChange={(v) => { setNombre(v); setNombreError(''); }}
@@ -202,7 +209,17 @@ export function SidebarReservaNew({ onBack, onSuccess }: SidebarReservaNewProps)
  setEmail(cliente.email ||'');
  }}
  />
+ <button type="button" title="Nuevo cliente" aria-label="Nuevo cliente" onClick={() => { setFichaNueva(true); setFichaAbierta(true); }}
+ className="size-12 shrink-0 rounded-2xl border border-border bg-card text-foreground flex items-center justify-center cursor-pointer hover:bg-muted active:bg-muted transition-colors">
+ <UserPlus size={20} weight="bold" />
+ </button>
+ </div>
  {nombreError && <span className="t-dato text-destructive">{nombreError}</span>}
+ {fichaCliente && (
+ <Button type="button" variant="outline" onClick={() => { setFichaNueva(false); setFichaAbierta(true); }} className="h-11 gap-2 font-bold self-start">
+ <UserGear size={18} weight="bold" /> Editar ficha del cliente
+ </Button>
+ )}
  </div>
  </section>
 
@@ -270,6 +287,13 @@ export function SidebarReservaNew({ onBack, onSuccess }: SidebarReservaNewProps)
  {isProcessing ? 'Guardando…' : isEditMode ? 'Guardar cambios' : 'Crear reserva'}
  </Button>
  </footer>
+ <ClienteFormModal
+ opened={fichaAbierta}
+ onClose={() => setFichaAbierta(false)}
+ editingCliente={fichaNueva ? null : (fichaCliente as any)}
+ initialNombre={fichaNueva ? '' : nombre.trim()}
+ onSaved={(c) => { setNombre(c.nombre); setTelefono(c.telefono); setEmail(c.email); }}
+ />
  </div>
  );
 }

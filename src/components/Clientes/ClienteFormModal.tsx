@@ -24,6 +24,8 @@ interface ClienteFormModalProps {
  editingCliente?: Cliente | null;
  initialNombre?: string;
  onCreatedGoToCuenta?: (clienteId: string) => void;
+ /** Se llama al guardar (ficha nueva o editada) con los datos de contacto resultantes. */
+ onSaved?: (cliente: { id: string; nombre: string; telefono: string; email: string }) => void;
 }
 
 const TIPO_DOC_OPTIONS = [
@@ -33,7 +35,7 @@ const TIPO_DOC_OPTIONS = [
  { value:'otro', label:'Otro'},
 ];
 
-export function ClienteFormModal({ opened, onClose, editingCliente, initialNombre, onCreatedGoToCuenta }: ClienteFormModalProps) {
+export function ClienteFormModal({ opened, onClose, editingCliente, initialNombre, onCreatedGoToCuenta, onSaved }: ClienteFormModalProps) {
  const [activeTab, setActiveTab] = useState<'datos'|'facturacion'>('datos');
  const [saving, setSaving] = useState(false);
 
@@ -189,6 +191,7 @@ export function ClienteFormModal({ opened, onClose, editingCliente, initialNombr
  }
 
  onClose();
+ onSaved?.({ id: clienteId, nombre: form.nombre.trim(), telefono: form.telefono, email: form.email });
  if (!editingCliente && onCreatedGoToCuenta) {
  onCreatedGoToCuenta(clienteId);
  }

@@ -28,6 +28,16 @@ function fechaHoraComanda(comanda: { created_at?: string }): string {
   return `${d.toLocaleDateString('es-ES')} ${d.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
 }
 
+/** Cuándo es la reserva, en dos líneas grandes: «Miercoles, 16 de DIC.» y «19:00» (sin tildes: la impresora no las trae). */
+function lineasFechaReserva(r: { fecha: string; hora: string }): [string, string] {
+  const d = new Date(`${r.fecha}T12:00:00`);
+  if (Number.isNaN(d.getTime())) return [r.fecha, r.hora];
+  const sinTilde = (x: string) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const semana = sinTilde(d.toLocaleDateString('es-ES', { weekday: 'long' }));
+  const mes = sinTilde(d.toLocaleDateString('es-ES', { month: 'short' })).replace('.', '').toUpperCase();
+  return [`${semana.charAt(0).toUpperCase()}${semana.slice(1)}, ${d.getDate()} de ${mes}.`, r.hora];
+}
+
 export function cleanHabitacionName(name: string): string {
   return name.replace(/^(HAB(ITACI[OÓ]N)?\.?\s*:?\s*)/i, '').trim();
 }
@@ -203,6 +213,8 @@ export function generarComandaCocina(
   infoExtra?: string,
   /** Nota que se imprime al final de la comanda (p. ej. la nota de una reserva). */
   notaFinal?: string,
+  /** Reserva: su fecha y hora van grandes arriba y la fecha de creación de la comanda no se imprime. */
+  cuandoReserva?: { fecha: string; hora: string },
 ): string {
   // Shorthand: only emit ESC/POS sequences when printing
   const p = (cmd: string) => forPrinter ? cmd : '';
@@ -226,9 +238,16 @@ export function generarComandaCocina(
   t += `------------------------\n`;
   t += p(POS.SIZE_NORMAL) + p(POS.BOLD_OFF);
 
+  if (cuandoReserva) {
+    const [dia, hora] = lineasFechaReserva(cuandoReserva);
+    t += p(POS.ALIGN_CENTER) + p(POS.SIZE_2X) + p(POS.BOLD_ON);
+    t += `${dia}\n${hora}\n`;
+    t += p(POS.SIZE_NORMAL) + p(POS.BOLD_OFF);
+    t += `------------------------\n`;
+  }
   t += p(POS.ALIGN_LEFT);
   t += `COMANDA: #${folioLabel(comanda)}\n`;
-  t += `Fecha: ${fechaHoraComanda(comanda)}\n`;
+  if (!cuandoReserva) t += `Fecha: ${fechaHoraComanda(comanda)}\n`;
   if (infoExtra) t += infoExtra;
 
   if (esAdicional) {

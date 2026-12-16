@@ -119,3 +119,44 @@ export function imprimirHtmlA4(html: string, titulo: string, nombreArchivo?: str
 export function imprimirReporteA4(mesas: MesaReporteA4[]) {
   imprimirHtmlA4(documento(mesas), "Reporte de cocina");
 }
+
+export interface ReservaReporteA4 {
+  hora: string;
+  nombre: string;
+  personas: number;
+  /** Zona preferida o mesa asignada, ya como texto. */
+  ubicacion?: string;
+  telefono?: string;
+  nota?: string;
+  /** Total del pedido anticipado; solo se muestra si hay productos. */
+  total?: number;
+  items: ItemReporteA4[];
+}
+
+/** Hoja A4 con las reservas de un día (por hora, con su pedido anticipado) y, al final, el consolidado de productos. */
+export function imprimirReservasA4(fechaTexto: string, reservas: ReservaReporteA4[]) {
+  const personas = reservas.reduce((s, r) => s + r.personas, 0);
+  const consolidado = consolidar(reservas.map((r) => ({ mesaNombre: r.nombre, items: r.items })));
+  const bloques = reservas.map((r) => {
+    const extra = [`${r.personas} ${r.personas === 1 ? "persona" : "personas"}`, r.ubicacion, r.telefono].filter(Boolean).join(" · ");
+    const filas = r.items.map((item) => `
+      <div class="fila">
+        <span class="cantidad">${item.cantidad}</span>
+        <span class="texto">${esc(item.nombre)}
+          ${item.modificadores?.length ? `<div class="mods">${esc(item.modificadores.join(", "))}</div>` : ""}
+          ${item.nota ? `<div class="nota">${esc(item.nota)}</div>` : ""}
+        </span>
+      </div>`).join("");
+    return `<div class="mesa"><h2><span class="nombre">${esc(r.hora)} · ${esc(r.nombre)}</span><span class="extra">${esc(extra)}</span></h2>
+      ${r.nota ? `<div class="nota" style="margin-bottom:4px">Nota: ${esc(r.nota)}</div>` : ""}
+      ${r.items.length ? `<div class="filas">${filas}</div>` : `<div class="mods">Sin pedido anticipado</div>`}</div>`;
+  }).join("");
+  const filasConsolidado = consolidado.map((f) =>
+    `<div class="fila"><span class="cantidad">${f.cantidad}</span><span class="texto">${esc(f.nombre)}</span></div>`).join("");
+  const html = `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Reservas</title><style>${ESTILOS}</style></head><body>
+    <div class="encabezado"><h1>Reservas · ${esc(fechaTexto)}</h1><span>${reservas.length} ${reservas.length === 1 ? "reserva" : "reservas"} · ${personas} personas</span></div>
+    <div class="mesas">${bloques}</div>
+    ${consolidado.length > 0 ? `<div class="consolidado"><h2>Consolidado de Productos</h2><div class="lista">${filasConsolidado}</div></div>` : ""}
+  </body></html>`;
+  imprimirHtmlA4(html, "Reservas", `Reservas ${fechaTexto}`);
+}

@@ -1,4 +1,5 @@
 import { useMemo, useState } from'react';
+import { coincideBusqueda } from '@/lib/busquedaTexto';
 import { useRxMenuCatalog } from'../hooks/useRxMenuCatalog';
 import { Trash, Plus, List, SquaresFour, CaretUp, CaretDown, Gear } from'@phosphor-icons/react';
 import { useUI } from'../context/UIContext';
@@ -39,8 +40,8 @@ export default function MenuV2() {
 
  const filteredItems = useMemo(() => {
  return safeMenuItems.filter(item => {
- const matchesSearch = item.nombre.toLowerCase().includes(searchQuery.toLowerCase()) ||
- (item.categoria_nombre ||'').toLowerCase().includes(searchQuery.toLowerCase());
+ const matchesSearch = coincideBusqueda(item.nombre, searchQuery) ||
+ coincideBusqueda(item.categoria_nombre, searchQuery);
  const matchesCategory = selectedCategory ==='all'? true : item.categoria_nombre === selectedCategory;
  return matchesSearch && matchesCategory;
  }).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es', { sensitivity: 'base', numeric: true }));

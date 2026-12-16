@@ -1,5 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
-import { CalendarBlank, MagnifyingGlass, Users } from '@phosphor-icons/react';
+import { CalendarBlank, MagnifyingGlass, Users, Printer } from '@phosphor-icons/react';
+import { useIsMobile } from '@/hooks/useIsMobile';
+import { ReporteReservasDrawer } from './ReporteReservasDrawer';
 import { Input } from '@/components/ui/input';
 import { type Reserva, type Mesa } from '../../db/database';
 import { ReservaCard } from './ReservaCard';
@@ -34,6 +36,9 @@ const etiquetaDia = (iso: string) => {
 export function ReservasLista({ reservas, zonas, mesas, totalPorReserva, activaId, onCardClick, onAssign }: ReservasListaProps) {
   // El buscador vive aquí (no en el header): busca entre las próximas reservas por nombre.
   const [search, setSearch] = useState('');
+  // Reporte A4 del día: solo en PC. Tocar la fila del día lo abre.
+  const esMovil = useIsMobile();
+  const [reporteFecha, setReporteFecha] = useState<string | null>(null);
   const codigos = useMemo(() => codigosReserva(reservas), [reservas]);
   const mesaPorId = useMemo(() => new Map(mesas.map(m => [m.id, m.nombre])), [mesas]);
 
@@ -130,7 +135,10 @@ export function ReservasLista({ reservas, zonas, mesas, totalPorReserva, activaI
         const esManana = principal === 'Mañana';
         return (
           <section key={fecha} ref={(el) => { secciones.current[fecha] = el; }}>
-            <div className={cn('sticky top-0 z-10 flex items-center justify-between gap-3 px-4 py-2.5 border-b border-border',
+            <div
+              {...(!esMovil && { role: 'button', tabIndex: 0, title: 'Imprimir reporte del día', onClick: () => setReporteFecha(fecha),
+                onKeyDown: (e: React.KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setReporteFecha(fecha); } } })}
+              className={cn('sticky top-0 z-10 flex items-center justify-between gap-3 px-4 py-2.5 border-b border-border', !esMovil && 'cursor-pointer hover:brightness-95 transition-[filter]',
               esHoy ? 'bg-[color-mix(in_oklab,var(--primary)_15%,var(--card))]' : esManana ? 'bg-[color-mix(in_oklab,var(--primary)_7%,var(--card))]' : 'bg-muted')}>
               <div className="flex items-baseline gap-2 min-w-0">
                 <h3 className={cn('t-cuerpo-fuerte first-letter:uppercase truncate', esHoy ? 'text-primary' : 'text-foreground')}>{principal}</h3>
@@ -139,6 +147,7 @@ export function ReservasLista({ reservas, zonas, mesas, totalPorReserva, activaI
               <span className="flex items-center gap-1.5 shrink-0">
                 <span className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-card border border-border t-dato text-foreground"><CalendarBlank size={13} /> {items.length}</span>
                 <span className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-card border border-border t-dato text-foreground"><Users size={13} /> {personas}</span>
+                {!esMovil && <span aria-hidden="true" className="flex items-center justify-center size-7 rounded-full bg-card border border-border text-foreground"><Printer size={14} weight="bold" /></span>}
               </span>
             </div>
             <div className="flex flex-col gap-4 p-3">
@@ -167,6 +176,15 @@ export function ReservasLista({ reservas, zonas, mesas, totalPorReserva, activaI
         );
       })}
     </div>
+    <ReporteReservasDrawer
+      opened={reporteFecha !== null}
+      onClose={() => setReporteFecha(null)}
+      fecha={reporteFecha ?? ''}
+      reservas={reporteFecha ? reservas.filter(r => r.fecha === reporteFecha && r.estado !== 'cancelada').sort((a, b) => a.hora.localeCompare(b.hora)) : []}
+      zonaNombre={(id) => (id ? ordenZona.get(id)?.nombre : undefined)}
+      mesaNombre={(id) => (id ? mesaPorId.get(id) : undefined)}
+      totalPorReserva={totalPorReserva}
+    />
     </div>
   );
 }
