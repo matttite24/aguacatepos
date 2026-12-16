@@ -29,6 +29,8 @@ interface CalendarGridProps {
   onCardClick: (id: string) => void;
   onAssign: (r: Reserva) => void;
   onCancel: (id: string) => void;
+  /** Tocar la cabecera de un día abre su reporte de reservas. */
+  onAbrirReporte?: (fecha: string) => void;
 }
 
 export function CalendarGrid({
@@ -46,7 +48,8 @@ export function CalendarGrid({
   onCellClick,
   onCardClick,
   onAssign,
-  onCancel
+  onCancel,
+  onAbrirReporte,
 }: CalendarGridProps) {
   const ZONE_COL = 190;
   const DATE_COL_MIN = 260;
@@ -118,7 +121,10 @@ export function CalendarGrid({
               <div
                 key={date.toISOString()}
                 style={{ gridRow: 2, gridColumn: i + 2 }}
+                {...(onAbrirReporte && { role: 'button', tabIndex: 0, title: 'Imprimir reporte del día', onClick: () => onAbrirReporte(ds),
+                  onKeyDown: (e: React.KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onAbrirReporte(ds); } } })}
                 className={cn('sticky top-11 z-20 py-1.5 px-2 flex flex-col items-center gap-0 border-b border-border',
+                  onAbrirReporte && 'cursor-pointer hover:brightness-95 transition-[filter]',
                   today ? 'bg-[color-mix(in_oklab,var(--primary)_20%,var(--card))]' : 'bg-card',
                   i > 0 && !tramosMes.some(m => m.inicio === i) && 'border-l border-border/70',
                   tramosMes.some(m => m.inicio === i) && i > 0 && 'border-l-2 border-border')}

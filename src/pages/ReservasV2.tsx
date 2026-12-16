@@ -9,6 +9,7 @@ import { CalendarHeader } from'../components/Reservas/CalendarToolbar';
 import { PageFrame, PageContent } from'../components/Common/PageHeader';
 import { CalendarGrid } from'../components/Reservas/CalendarGrid';
 import { ReservasLista } from'../components/Reservas/ReservasLista';
+import { ReporteReservasDrawer } from'../components/Reservas/ReporteReservasDrawer';
 import { useIsMobile } from'../hooks/useIsMobile';
 import { ProductSelector } from'../components/Mesas/ProductSelector';
 import { updateRxReserva, initVerticalRxDb } from'../db/rxdb';
@@ -41,6 +42,9 @@ export default function ReservasV2() {
  const [calendarAnimating, setCalendarAnimating] = useState(false);
 
  const [reservaToAssign, setReservaToAssign] = useState<Reserva | null>(null);
+ // Reporte A4 de un día: se abre desde la cabecera del día, en lista o en calendario (solo PC).
+ const [reporteFecha, setReporteFecha] = useState<string | null>(null);
+ const abrirReporte = isMobile ? undefined : setReporteFecha;
 
  const { reservas } = useRxReservas();
  // Total del pedido de cada reserva, para mostrarlo en las tarjetas.
@@ -174,6 +178,7 @@ export default function ReservasV2() {
  activaId={selectedReservaId}
  onCardClick={openDetail}
  onAssign={handleOpenAssign}
+ onAbrirReporte={abrirReporte}
  />
  ) : (
  <CalendarGrid
@@ -195,6 +200,7 @@ export default function ReservasV2() {
  }}
  onCardClick={openDetail}
  onAssign={handleOpenAssign}
+ onAbrirReporte={abrirReporte}
  onCancel={(id) => {
  openConfirm('CANCELAR RESERVA','¿Estás seguro de que deseas cancelar esta reserva? Podrás verla más tarde en el historial de canceladas.',
  async () => {
@@ -209,6 +215,15 @@ export default function ReservasV2() {
 
  </PageContent>
 
+ <ReporteReservasDrawer
+ opened={reporteFecha !== null}
+ onClose={() => setReporteFecha(null)}
+ fecha={reporteFecha ?? ''}
+ reservas={reporteFecha ? (reservas ?? []).filter(r => r.fecha === reporteFecha && r.estado !== 'cancelada').sort((a, b) => a.hora.localeCompare(b.hora)) : []}
+ zonaNombre={(id) => (id ? zonasRows.find(z => z.id === id)?.nombre : undefined)}
+ mesaNombre={(id) => (id ? mesas.find((m: any) => m.id === id)?.nombre : undefined)}
+ totalPorReserva={totalPorReserva}
+ />
  <AsignarMesaModal reserva={reservaToAssign} mesas={mesas} comandas={comandas} onClose={() => setReservaToAssign(null)} />
  </PageFrame>
  );

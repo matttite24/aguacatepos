@@ -217,8 +217,6 @@ export function AppLayoutV2() {
     let alive = true;
     let subs: Array<{ unsubscribe: () => void }> = [];
     (async () => {
-      if (!isMobile || mesaView !== 'productos' || !selectedMesaId) {
-        if (alive) {
       // Reserva de restaurante: el carrito sigue la comanda de la reserva que está recibiendo productos.
       if (isMobile && reservaProductosComandaId) {
         const rxDbRes = await initVerticalRxDb();
@@ -230,6 +228,8 @@ export function AppLayoutV2() {
         );
         return;
       }
+      if (!isMobile || mesaView !== 'productos' || !selectedMesaId) {
+        if (alive) {
           setCartComanda(null);
           setCartItems([]);
         }
@@ -293,8 +293,6 @@ export function AppLayoutV2() {
   const cartInfo = useMemo(() => {
     // Con una mesa abierta eligiendo productos la barra pasa SIEMPRE al modo carrito (naranja), aunque la mesa sea nueva y aún no
     // tenga comanda ni ítems: ahí quedan los botones de Volver/Categorías/Buscar del selector, listos para recibir productos.
-    if (!isMobile || mesaView !== 'productos' || !selectedMesa) return null;
-    const esSub = !!cartComanda?.subcomanda_nombre;
     if (isMobile && reservaProductosComandaId) {
       const totalesRes = calcularTotalesComanda(cartItems, cartMenuItems, cartIvaPorcentaje, cartPreciosConIva);
       return {
@@ -304,6 +302,8 @@ export function AppLayoutV2() {
         mantenerVacio: true,
       };
     }
+    if (!isMobile || mesaView !== 'productos' || !selectedMesa) return null;
+    const esSub = !!cartComanda?.subcomanda_nombre;
     const totales = calcularTotalesComanda(cartItems, cartMenuItems, cartIvaPorcentaje, cartPreciosConIva);
     const itemCount = cartItems.reduce((acc, it) => acc + (it.cantidad || 0), 0);
     return {
@@ -313,6 +313,11 @@ export function AppLayoutV2() {
       mantenerVacio: true,
     };
   }, [isMobile, mesaView, reservaProductosComandaId, cartComanda, cartItems, selectedMesa, cartMenuItems, cartIvaPorcentaje, cartPreciosConIva]);
+
+  // El selector de productos de una reserva vive en la pantalla de Reservas: si se pidió desde otra (p. ej. «Reservas del día» en Mesas), se va allí.
+  useEffect(() => {
+    if (reservaProductosComandaId && !currentPath.includes('/reservas')) navigate('/v2/reservas');
+  }, [reservaProductosComandaId, currentPath, navigate]);
 
   // Módulos sin permiso para el rol (Métricas, Ajustes): si se llega por URL, vuelve a Mesas.
   useEffect(() => {
