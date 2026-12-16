@@ -1,5 +1,5 @@
 import { useRef, useMemo, useState, useEffect, useDeferredValue } from 'react';
-import { Plus, Receipt as ReceiptEmpty, CreditCard, Money, ArrowLeft, ChatText, Checks, CaretRight } from '@phosphor-icons/react';
+import { Plus, Receipt as ReceiptEmpty, CreditCard, Money, ArrowLeft, ChatText, Checks, CaretRight, WarningCircle } from '@phosphor-icons/react';
 import dayjs from 'dayjs';
 import { ventaCompleta, ventaIncompleta } from '../lib/seguimientoVenta';
 import { IndicadoresSeguimiento } from '../components/CentroVentas/IndicadoresSeguimiento';
@@ -14,7 +14,7 @@ import { VentaDetalleAcciones } from '../components/CentroVentas/VentaDetalleAcc
 import { RegistrarVentaPanel } from '../components/CentroVentas/RegistrarVentaPanel';
 import { Paginacion } from '../components/Common/Paginacion';
 import { limpiarReferencia } from '../lib/nombreMesa';
-import { OrigenBadge, ORIGEN_BARRA_ACTIVA, ORIGEN_LABEL, ORIGEN_ICON } from '../components/Common/OrigenBadge';
+import { OrigenBadge, ORIGEN_BARRA_ACTIVA, ORIGEN_LABEL, ORIGEN_ICON, ORIGEN_FILTER_LABEL } from '../components/Common/OrigenBadge';
 import { origenesDeVenta, tieneConsumosHabitacion } from '../lib/consumosHabitacion';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { FiltroChip, FiltroLimpiarTodo, FiltroMultiple } from '../components/Common/FiltroChip';
@@ -22,16 +22,8 @@ import { FilaDeslizable } from '../components/Common/FilaDeslizable';
 import { EstadoBadge, type TonoEstado } from '../components/Common/EstadoBadge';
 import { PageFrame, PageHeader, PageContent, HeaderSearch, headerPrimaryButtonClass } from '../components/Common/PageHeader';
 import { AsistenteCierreTurno } from '../components/CentroVentas/AsistenteCierreTurno';
-
-// Nombres completos usados en el dropdown de filtro de origen (distinto de
-// ORIGEN_LABEL: "Mesa" pasa a "Mesa de restaurante" para diferenciarse de
-// "Reserva restaurante" al elegir entre las 4 opciones).
-const ORIGEN_FILTER_LABEL: Record<VentaOrigen, string> = {
-  mesa: 'Mesa de restaurante',
-  reserva_restaurante: 'Reserva restaurante',
-  reserva_hotel: 'Reserva hotel',
-  habitacion: 'Consumo habitación',
-};
+import { RegistrosPendientes, usePendientes } from '../components/CentroVentas/RegistrosPendientes';
+import { totalPendientes } from '../lib/registrosPendientes';
 
 const ORIGEN_FILTERS: VentaOrigen[] = ['mesa', 'reserva_restaurante', 'reserva_hotel', 'habitacion'];
 
@@ -124,6 +116,8 @@ export default function CentroVentasV2() {
   const [selectedVentaId, setSelectedVentaId] = useState<string | null>(null);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [registrando, setRegistrando] = useState(false);
+  // Pantalla de revisión de lo pendiente en todas las ventas (fila fija al inicio de la lista).
+  const [verPendientes, setVerPendientes] = useState(false);
 
   const [page, setPage] = useState(1);
   const listaRef = useRef<HTMLDivElement>(null);
@@ -144,6 +138,16 @@ export default function CentroVentasV2() {
       if (sessionStorage.getItem('pos_cierre_a_abrir')) {
         sessionStorage.removeItem('pos_cierre_a_abrir');
         setSelectedDate(jornadaDe().format('YYYY-MM-DD'));
+      }
+      // Pestaña nueva desde la vista rápida de Registros pendientes: la venta viene en la dirección (?venta=ID).
+      const params = new URLSearchParams(window.location.search);
+      const deUrl = params.get('venta');
+      if (deUrl) {
+        params.delete('venta');
+        const resto = params.toString();
+        window.history.replaceState(null, '', window.location.pathname + (resto ? `?${resto}` : '') + window.location.hash);
+        setSelectedVentaId(deUrl);
+        setVentanaDias(null);
       }
       const id = sessionStorage.getItem('pos_venta_a_abrir');
       if (id) {
@@ -171,6 +175,10 @@ export default function CentroVentasV2() {
     return ventanaDias ? dayjs().subtract(ventanaDias, 'day').startOf('day').toISOString() : null;
   }, [terminos.length, dateRange, ventanaDias]);
   const { items } = useVentasConMovimientos({ desde });
+  // Lo pendiente se revisa sobre TODO el historial, no solo sobre la ventana de días de la lista.
+  const { items: todasLasVentas } = useVentasConMovimientos({ desde: null });
+  const pendientes = usePendientes(todasLasVentas);
+  const nPendientes = totalPendientes(pendientes);
 
   // Índice de búsqueda: el texto de cada venta se arma una sola vez cuando cambian las ventas o los clientes,
   // no en cada tecla. Incluye cliente (con documento y teléfono), referencia, método, factura, comentarios, origen,
@@ -274,13 +282,13 @@ export default function CentroVentasV2() {
   }, [items, selectedVentaId, desde]);
 
   const selected = useMemo(
-    () => items.find(i => i.venta.id === selectedVentaId) ?? null,
-    [items, selectedVentaId]
+    () => items.find(i => i.venta.id === selectedVentaId) ?? todasLasVentas.find(i => i.venta.id === selectedVentaId) ?? null,
+    [items, todasLasVentas, selectedVentaId]
   );
 
 
   // Con un panel de trabajo abierto (registrar o cierre) la lista se apaga en gris, salvo la fecha cuyo cierre está abierto.
-  const atenuar = registrando || (!!selectedDate && !selected);
+  const atenuar = registrando || verPendientes || (!!selectedDate && !selected);
   const claseAtenuar = cn('transition-[opacity,filter] duration-200', atenuar && 'grayscale opacity-60');
 
   return (
@@ -293,7 +301,7 @@ export default function CentroVentasV2() {
           <>
             <button
               type="button"
-              onClick={() => { setSelectedVentaId(null); setSelectedDate(null); setRegistrando(true); }}
+              onClick={() => { setSelectedVentaId(null); setSelectedDate(null); setVerPendientes(false); setRegistrando(true); }}
               title="Registrar venta"
               aria-label="Registrar venta"
               className={headerPrimaryButtonClass}
@@ -308,7 +316,7 @@ export default function CentroVentasV2() {
       <PageContent className="md:flex-row">
       <div className="flex-1 flex min-h-0 overflow-hidden">
         {/* Panel 1: buscador + filtros + lista de ventas */}
-        <aside className={cn("shrink-0 border-r border-border flex flex-col min-h-0 min-w-0 bg-card", (selected || registrando || selectedDate) ? "hidden md:flex md:w-2/5" : "flex-1")}>
+        <aside className={cn("shrink-0 border-r border-border flex flex-col min-h-0 min-w-0 bg-card", (selected || registrando || selectedDate || verPendientes) ? "hidden md:flex md:w-2/5" : "flex-1")}>
           <div className={cn("h-[63px] px-3 shrink-0 flex items-center", claseAtenuar)}>
             {/* Filtros: un chip por criterio, todos con el mismo componente (FiltroChip / FiltroMultiple) */}
             <FilaDeslizable etiqueta="filtros" className="flex items-center gap-2">
@@ -387,6 +395,30 @@ export default function CentroVentasV2() {
           </div>
 
           <div ref={listaRef} className="flex-1 overflow-y-auto hide-scrollbar">
+            {/* Fila fija: lo que sigue pendiente en todas las ventas (cobros, créditos, facturas y comprobantes), para revisarlo. */}
+            <button
+              type="button"
+              aria-pressed={verPendientes}
+              onClick={() => { setRegistrando(false); setSelectedVentaId(null); setSelectedDate(null); setVerPendientes(true); }}
+              className={cn(
+                "w-full min-h-16 px-4 py-3 flex items-center gap-3 text-left border-b border-border transition-colors cursor-pointer touch-manipulation",
+                verPendientes ? "bg-primary text-primary-foreground" : "bg-card hover:bg-muted/60"
+              )}
+            >
+              <span className={cn("size-9 rounded-full flex items-center justify-center shrink-0", verPendientes ? "bg-primary-foreground/20" : nPendientes > 0 ? "bg-destructive/15 text-destructive" : "bg-success-soft text-success-foreground")}>
+                <WarningCircle size={22} weight="fill" />
+              </span>
+              <span className="flex-1 min-w-0 flex flex-col">
+                <span className="t-fila truncate">Registros pendientes</span>
+                <span className={cn("t-meta truncate", verPendientes ? "text-primary-foreground/90" : "text-muted-foreground")}>
+                  {nPendientes === 0 ? 'Todo al día' : `${pendientes.cobrar.length + pendientes.credito.length} por cobrar · ${pendientes.sinFactura.length} sin factura · ${pendientes.sinComprobante.length} sin comprobante`}
+                </span>
+              </span>
+              {nPendientes > 0 && (
+                <span className={cn("min-w-7 h-7 px-2 rounded-full flex items-center justify-center t-dato tabular-nums shrink-0", verPendientes ? "bg-primary-foreground text-primary" : "bg-warning-soft text-warning-foreground")}>{nPendientes}</span>
+              )}
+              <CaretRight size={14} className="shrink-0" />
+            </button>
             {filteredItems.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-16 gap-2 text-center px-4">
                 <span className="t-meta text-muted-foreground">No hay ventas</span>
@@ -394,7 +426,7 @@ export default function CentroVentasV2() {
               </div>
             ) : (
               groupedByDay.map(group => {
-                const diaActivo = selectedDate === group.key && !selected && !registrando;
+                const diaActivo = selectedDate === group.key && !selected && !registrando && !verPendientes;
                 return (
                 <div key={group.key} className={cn("flex flex-col", !diaActivo && claseAtenuar)}>
                   {(() => {
@@ -405,7 +437,7 @@ export default function CentroVentasV2() {
                       <button
                         type="button"
                         aria-pressed={diaActivo}
-                        onClick={() => { setRegistrando(false); setSelectedVentaId(null); setSelectedDate(group.key); }}
+                        onClick={() => { setRegistrando(false); setVerPendientes(false); setSelectedVentaId(null); setSelectedDate(group.key); }}
                         className={cn(
                           "t-etiqueta px-4 min-h-10 pointer-coarse:min-h-11 flex items-center justify-between gap-3 border-t border-border sticky top-0 z-10 text-left transition-colors cursor-pointer w-full touch-manipulation",
                           diaActivo ? "bg-primary text-primary-foreground" : "bg-secondary text-muted-foreground hover:bg-muted hover:text-foreground"
@@ -433,9 +465,9 @@ export default function CentroVentasV2() {
                       <button
                         key={item.venta.id}
                         type="button"
-                        onClick={() => { setRegistrando(false); setSelectedDate(null); setSelectedVentaId(item.venta.id); }}
+                        onClick={() => { setRegistrando(false); setVerPendientes(false); setSelectedDate(null); setSelectedVentaId(item.venta.id); }}
                         className={cn(
-                          "w-full min-w-0 flex items-stretch gap-0 text-left border-b border-dashed border-border last:border-b-0 transition-colors cursor-pointer", diaActivo && claseAtenuar,
+                          "w-full min-w-0 flex items-stretch gap-0 text-left border-b border-border/50 last:border-b-0 transition-colors cursor-pointer", diaActivo && claseAtenuar,
                           active ? cn("bg-muted", isAnulada ? "shadow-[inset_3px_0_0_var(--muted-foreground)]" : ORIGEN_BARRA_ACTIVA[item.venta.origen]) : "hover:bg-muted/60"
                         )}
                       >
@@ -507,7 +539,17 @@ export default function CentroVentasV2() {
         </aside>
 
         {/* Panel 2: trabajo — detalle/acciones, formulario de registro, o estado vacío. Fijo, sin overlay. */}
-        {registrando ? (
+        {verPendientes && !selected ? (
+          <main className="w-full md:w-3/5 shrink-0 flex flex-col min-h-0 relative">
+            <div className="md:hidden flex items-center p-3 border-b border-border bg-card shrink-0">
+              <button onClick={() => setVerPendientes(false)} className="flex items-center gap-2 min-h-11 text-muted-foreground hover:text-foreground">
+                <ArrowLeft size={18} />
+                <span className="t-cuerpo">Volver a la lista</span>
+              </button>
+            </div>
+            <RegistrosPendientes resumen={pendientes} ventas={todasLasVentas} />
+          </main>
+        ) : registrando ? (
           <main className="w-full md:w-3/5 shrink-0 flex flex-col min-h-0 relative">
             <div className="md:hidden flex items-center p-3 border-b border-border bg-card shrink-0">
               <button 

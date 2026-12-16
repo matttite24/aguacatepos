@@ -13,6 +13,15 @@ export const ORIGEN_LABEL: Record<VentaOrigen, string> = {
   habitacion: 'Consumo habitación',
 };
 
+// Nombres completos para los filtros de origen ("Mesa" pasa a "Mesa de restaurante" para diferenciarse de "Reserva restaurante"):
+// los usan la lista de Centro de Ventas y el cierre de turno, para que digan lo mismo.
+export const ORIGEN_FILTER_LABEL: Record<VentaOrigen, string> = {
+  mesa: 'Mesa de restaurante',
+  reserva_restaurante: 'Reserva restaurante',
+  reserva_hotel: 'Reserva hotel',
+  habitacion: 'Consumo habitación',
+};
+
 export const ORIGEN_ICON: Record<VentaOrigen, typeof SquaresFour> = {
   // Mismo icono que la sección Mesas del menú.
   mesa: SquaresFour,

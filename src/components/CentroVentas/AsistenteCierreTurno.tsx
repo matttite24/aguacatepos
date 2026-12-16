@@ -17,8 +17,8 @@ import {
   type GrupoCobros, type OrigenCierre, type ResumenCierre,
 } from '../../lib/cierreTurno';
 import type { VentaConMovimientos } from '../../hooks/useVentasConMovimientos';
-import { OrigenBadge, ORIGEN_ICON } from '../Common/OrigenBadge';
-import { FiltroChip } from '../Common/FiltroChip';
+import { OrigenBadge, ORIGEN_ICON, ORIGEN_FILTER_LABEL } from '../Common/OrigenBadge';
+import { FiltroMultiple } from '../Common/FiltroChip';
 import { HistorialCierresDia, ListaCierres } from './HistorialCierresDia';
 import { CierreReporteVista } from './CierreReporteVista';
 import type { CierreTurno } from '../../lib/cierreTurno';
@@ -352,15 +352,16 @@ function CierreDelDia({ date, items, onSelectVenta }: AsistenteCierreTurnoProps)
                 <h4 className={tituloSeccion}>Orígenes de este cierre</h4>
                 <p className="t-meta text-muted-foreground">Deja solo los que te corresponden; los que quites se omiten y los cierra otra persona.</p>
               </div>
-              <div className="flex flex-wrap gap-2">
-                {TODOS_ORIGENES.map(o => {
-                  const Icono = ORIGEN_ICON[o];
-                  return (
-                    <FiltroChip key={o} activo={origenes.has(o)} onClick={() => alternarOrigen(o)}>
-                      <Icono size={14} weight="bold" /> {ORIGEN_CIERRE_TITULO[o]}
-                    </FiltroChip>
-                  );
-                })}
+              {/* Mismo filtro de origen (chip con menú, textos e iconos) que la lista de ventas; aquí lo elegido es lo que entra al cierre. */}
+              <div className="flex">
+                <FiltroMultiple
+                  etiqueta="Origen"
+                  opciones={TODOS_ORIGENES.map(o => ({ value: o, label: ORIGEN_FILTER_LABEL[o], icono: ORIGEN_ICON[o] }))}
+                  seleccion={origenes}
+                  onToggle={alternarOrigen}
+                  onLimpiar={() => setOrigenes(new Set(TODOS_ORIGENES))}
+                  ancho="w-64"
+                />
               </div>
 
               <p className="t-meta text-muted-foreground pt-3 border-t border-border/60">

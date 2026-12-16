@@ -37,6 +37,8 @@ import { NovedadDividirCuenta } from '../Common/NovedadDividirCuenta';
 import { ActividadDrawer } from '../Common/ActividadDrawer';
 import { AvisoServidorImpresion } from '../Common/AvisoServidorImpresion';
 import { SidebarPlanificacion } from '../Planificacion/SidebarSeleccionProductos';
+import { SidebarVentaRapida } from '../CentroVentas/VentaVistaRapida';
+import { useVentaRapida, abrirVentaRapida } from '../../lib/ventaRapida';
 import { useDestinoPlan, abrirDestino } from '../../lib/planificacion';
 import MesasV2 from '../../pages/MesasV2';
 
@@ -343,9 +345,13 @@ export function AppLayoutV2() {
   // Planificación: la celda abierta usa este mismo sidebar derecho.
   const destinoPlan = useDestinoPlan();
   const planAbierto = !isMobile && !!destinoPlan && currentPath.includes('/planificacion');
+  // Centro de Ventas: la venta abierta desde Registros pendientes usa este mismo sidebar derecho.
+  const ventaRapidaId = useVentaRapida();
+  const ventaRapidaAbierta = !isMobile && !!ventaRapidaId && currentPath.includes('/centro-ventas');
 
   const isSidebarVisible = !isMobile && (
     planAbierto ||
+    ventaRapidaAbierta ||
     isPinned ||
     selectedMesaId !== null ||
     configView !== 'none' ||
@@ -519,6 +525,7 @@ export function AppLayoutV2() {
           onOpenChange={(open) => {
             if (!open) {
               if (planAbierto) { abrirDestino(null); return; }
+              if (ventaRapidaAbierta) { abrirVentaRapida(null); return; }
               setSelectedMesaId(null);
               setViewingComandaId(null);
               setReservaView('none');
@@ -533,7 +540,7 @@ export function AppLayoutV2() {
               <DrawerDescription className="sr-only">
                 Acciones y detalles de la mesa seleccionada
               </DrawerDescription>
-              {planAbierto ? <SidebarPlanificacion /> : <TableSidebar
+              {planAbierto ? <SidebarPlanificacion /> : ventaRapidaAbierta ? <SidebarVentaRapida /> : <TableSidebar
                 selectedMesa={selectedMesa}
                 onClose={() => {
                   setSelectedMesaId(null);
